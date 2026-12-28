@@ -1,6 +1,59 @@
 import AppKit
 import CoreGraphics
 import ServiceManagement
+import UniformTypeIdentifiers
+
+extension PresetApp {
+    var url: URL { URL(fileURLWithPath: path) }
+    var name: String { url.deletingPathExtension().lastPathComponent }
+
+    static func selectableID(for url: URL) -> String? {
+        guard url.pathExtension.lowercased() == "app",
+              let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty,
+              id != Bundle.main.bundleIdentifier, id != "local.wangyifang.displaypilot",
+              id != "com.apple.finder", id != "com.apple.dock",
+              id != "com.apple.loginwindow" else { return nil }
+        return id
+    }
+
+    private var instances: [NSRunningApplication] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter {
+            !$0.isTerminated && $0.bundleURL?.resolvingSymlinksInPath().path == url.resolvingSymlinksInPath().path
+        }
+    }
+
+    var satisfied: Bool { action == .unchanged || instances.isEmpty == (action == .quit) }
+
+    @MainActor func perform() async -> String? {
+        if action == .unchanged { return nil }
+        guard Self.selectableID(for: url) == bundleID else {
+            return "无法确认「\(name)」的位置或身份，请重新添加。"
+        }
+        if satisfied { return nil }
+        switch action {
+        case .unchanged: return nil
+        case .open:
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            do {
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+            } catch {
+                return "无法打开「\(name)」：\(error.localizedDescription)"
+            }
+        case .quit:
+            for app in instances where !app.terminate() && !app.isTerminated {
+                return "「\(name)」拒绝退出。"
+            }
+        }
+        for _ in 0..<50 {
+            if satisfied { return nil }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        if satisfied { return nil }
+        return action == .quit ? "「\(name)」尚未退出，请检查是否有待保存的文稿。" : "未确认「\(name)」已打开。"
+    }
+}
+
 
 final class DisplayPresetRowView: NSBox {
     private var entry: DisplayPresetEntry
@@ -256,13 +309,18 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         self.store = store
         self.displayProvider = displayProvider
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 690, height: 590),
+            contentRect: NSRect(x: 0, y: 0, width: 620, height: 796),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.title = "编辑显示器预设"
         window.minSize = NSSize(width: 620, height: 440)
+        if let available = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
+            var frame = window.frame
+            frame.size.height = min(828, available.height)
+            window.setFrame(frame, display: false)
+        }
         window.center()
         super.init(window: window)
         buildUI()
@@ -301,7 +359,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         header.alignment = .centerY
         header.spacing = 10
 
-        let description = NSTextField(wrappingLabelWithString: "为每块显示器分别保存开关状态、亮度、对比度调整、旋转和分辨率。菜单栏中可用 ⌘1 / ⌘2 一键切换。")
+        let description = NSTextField(wrappingLabelWithString: "在菜单栏用 ⌘1 / ⌘2 切换预设。显示器设置成功后执行应用操作。")
         description.textColor = .secondaryLabelColor
 
         listStack.orientation = .vertical
@@ -309,7 +367,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         listStack.spacing = 12
         listStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let document = NSView()
+        let document = PresetDocument()
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(listStack)
         NSLayoutConstraint.activate([
@@ -370,6 +428,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
 
         let preset = selectedPreset
         nameField.stringValue = preset.name
+        defer { appendAppControls() }
         if displays.isEmpty && preset.displays.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: "未检测到显示器。连接显示器后重新打开此窗口。")
             empty.textColor = .secondaryLabelColor
@@ -392,6 +451,187 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
             listStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
         }
+    }
+
+    private let columnNames = [NSTextField(labelWithString: ""), NSTextField(labelWithString: "")]
+
+    // Earlier drafts stored only the actions configured for each preset.
+    private var sharedApps: [PresetApp] {
+        var seen = Set<String>()
+        return ((draft.presetA.applications ?? []) + (draft.presetB.applications ?? []))
+            .filter { seen.insert($0.bundleID).inserted }
+    }
+
+    private final class PresetDocument: NSView {
+        override var isFlipped: Bool { true }
+    }
+
+    private func appendAppControls() {
+        let apps = sharedApps
+        let box = NSBox()
+        box.identifier = NSUserInterfaceItemIdentifier("applicationActions")
+        box.titlePosition = .noTitle
+        box.contentViewMargins = NSSize(width: 12, height: 8)
+        listStack.addArrangedSubview(box)
+        box.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
+        let body = NSStackView()
+        body.orientation = .vertical
+        body.spacing = 5
+        let container = box.contentView!
+        body.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            body.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            body.topAnchor.constraint(equalTo: container.topAnchor),
+            body.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+
+        func row(_ views: [NSView], in stack: NSStackView) {
+            let line = NSStackView(views: views)
+            line.orientation = .horizontal
+            line.alignment = .centerY
+            line.spacing = 8
+            stack.addArrangedSubview(line)
+            line.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        func symbol(_ name: String, _ title: String, _ selector: Selector) -> NSButton {
+            let button = NSButton(image: NSImage(systemSymbolName: name, accessibilityDescription: title)!,
+                                  target: self, action: selector)
+            button.isBordered = false
+            button.toolTip = title
+            button.widthAnchor.constraint(equalToConstant: 24).isActive = true
+            return button
+        }
+        let title = NSTextField(labelWithString: "应用操作")
+        title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        let hint = NSTextField(labelWithString: apps.isEmpty ? "添加应用后可分别设置两个预设" : "不勾选则保持现状")
+        hint.textColor = .secondaryLabelColor
+        hint.font = .systemFont(ofSize: 11)
+        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let add = symbol("plus.circle", "添加应用", #selector(addApplication))
+        for label in columnNames {
+            label.removeFromSuperview()
+            label.alignment = .center
+            label.lineBreakMode = .byTruncatingTail
+            label.font = .systemFont(ofSize: 12, weight: .medium)
+            if label.constraints.isEmpty { label.widthAnchor.constraint(equalToConstant: 134).isActive = true }
+        }
+        row([title, hint, NSView()] + columnNames + [add], in: body)
+        let divider = NSBox()
+        divider.boxType = .separator
+        body.addArrangedSubview(divider)
+        divider.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+        let rowHeight: CGFloat = 36
+        let capacity = 4
+        let listHeight = CGFloat(capacity) * rowHeight
+        guard !apps.isEmpty else {
+            let placeholder = NSView()
+            let choose = NSButton(title: "添加应用…", target: self, action: #selector(addApplication))
+            choose.translatesAutoresizingMaskIntoConstraints = false
+            placeholder.addSubview(choose)
+            body.addArrangedSubview(placeholder)
+            NSLayoutConstraint.activate([
+                placeholder.heightAnchor.constraint(equalToConstant: listHeight),
+                placeholder.widthAnchor.constraint(equalTo: body.widthAnchor),
+                choose.centerXAnchor.constraint(equalTo: placeholder.centerXAnchor),
+                choose.centerYAnchor.constraint(equalTo: placeholder.centerYAnchor)
+            ])
+            return
+        }
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = apps.count > capacity
+        scroll.scrollerStyle = .overlay
+        let rows = NSStackView()
+        rows.orientation = .vertical
+        rows.spacing = 0
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        let document = PresetDocument()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(rows)
+        scroll.documentView = document
+        body.addArrangedSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.widthAnchor.constraint(equalTo: body.widthAnchor),
+            scroll.heightAnchor.constraint(equalToConstant: listHeight),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            rows.topAnchor.constraint(equalTo: document.topAnchor),
+            rows.leadingAnchor.constraint(equalTo: document.leadingAnchor),
+            rows.trailingAnchor.constraint(equalTo: document.trailingAnchor),
+            rows.bottomAnchor.constraint(equalTo: document.bottomAnchor)
+        ])
+        for (index, app) in apps.enumerated() {
+            let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: app.path))
+            icon.imageScaling = .scaleProportionallyUpOrDown
+            icon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            icon.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            let label = NSTextField(labelWithString: app.name)
+            label.toolTip = app.path
+            label.lineBreakMode = .byTruncatingMiddle
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let columns = [draft.presetA, draft.presetB].enumerated().map { slot, preset in
+                let current = preset.applications?.first { $0.bundleID == app.bundleID }?.action
+                let buttons = [PresetApp.Action.open, .quit].enumerated().map { offset, action in
+                    let button = NSButton(checkboxWithTitle: action == .open ? "打开" : "退出",
+                                          target: self, action: #selector(changeAction(_:)))
+                    button.tag = index * 4 + slot * 2 + offset
+                    button.state = current == action ? .on : .off
+                    return button
+                }
+                let group = NSStackView(views: buttons)
+                group.orientation = .horizontal
+                group.distribution = .fillEqually
+                group.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+                group.widthAnchor.constraint(equalToConstant: 134).isActive = true
+                group.heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
+                return group
+            }
+            let remove = symbol("minus.circle", "从两个预设中移除「\(app.name)」", #selector(removeApplication(_:)))
+            remove.tag = index
+            row([icon, label, NSView()] + columns + [remove], in: rows)
+        }
+    }
+
+    @objc private func addApplication() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "添加"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let id = PresetApp.selectableID(for: url),
+              !sharedApps.contains(where: { $0.bundleID == id }) else {
+            let alert = NSAlert()
+            alert.messageText = "此应用已添加或不支持预设操作"
+            alert.runModal()
+            return
+        }
+        let app = PresetApp(bundleID: id, path: url.path, action: .unchanged)
+        draft.presetA.applications = (draft.presetA.applications ?? []) + [app]
+        draft.presetB.applications = (draft.presetB.applications ?? []) + [app]
+        rebuildRows()
+    }
+
+    @objc private func changeAction(_ sender: NSButton) {
+        let app = sharedApps[sender.tag / 4]
+        let isB = sender.tag % 4 >= 2
+        var apps = (isB ? draft.presetB : draft.presetA).applications ?? []
+        if !apps.contains(where: { $0.bundleID == app.bundleID }) { apps.append(app) }
+        guard let index = apps.firstIndex(where: { $0.bundleID == app.bundleID }) else { return }
+        apps[index].action = sender.state == .off ? .unchanged : (sender.tag % 2 == 0 ? .open : .quit)
+        if isB { draft.presetB.applications = apps } else { draft.presetA.applications = apps }
+        for case let other as NSButton in sender.superview?.subviews ?? [] where other !== sender {
+            other.state = .off
+        }
+    }
+
+    @objc private func removeApplication(_ sender: NSButton) {
+        let id = sharedApps[sender.tag].bundleID
+        draft.presetA.applications?.removeAll { $0.bundleID == id }
+        draft.presetB.applications?.removeAll { $0.bundleID == id }
+        rebuildRows()
     }
 
     private var selectedPreset: DisplayPreset {
@@ -422,6 +662,8 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
     private func updateSegmentLabels() {
         let nameA = draft.presetA.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let nameB = draft.presetB.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        columnNames[0].stringValue = nameA.isEmpty ? "预设 A" : nameA
+        columnNames[1].stringValue = nameB.isEmpty ? "预设 B" : nameB
         segmented.setLabel(nameA.isEmpty ? "预设 A" : nameA, forSegment: 0)
         segmented.setLabel(nameB.isEmpty ? "预设 B" : nameB, forSegment: 1)
     }
@@ -546,7 +788,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let presets = presetStore.load(displays: displays)
         if let lastPreset {
             let preset = lastPreset.slot == "B" ? presets.presetB : presets.presetA
-            if !PresetApplication.configurationErrors(for: preset, displays: displays).isEmpty {
+            if !PresetApplication.configurationErrors(for: preset, displays: displays).isEmpty ||
+                (preset.applications ?? []).contains(where: { !$0.satisfied }) {
                 self.lastPreset = nil
             }
         }
@@ -662,11 +905,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             if !PresetApplication.settingsUnchanged(executed: preset, saved: slot == "B" ? saved.presetB : saved.presetA) {
                 errors.append("预设在应用过程中已变化，请重新应用。")
             }
-            self.applyingPreset = false
-            self.presetWindow.setSavingEnabled(true)
-            if errors.isEmpty { self.lastPreset = (slot, verify) }
-            self.rebuildMenu()
-            if !errors.isEmpty { self.showError(errors.joined(separator: "\n")) }
+            Task { @MainActor in
+                if errors.isEmpty {
+                    for app in preset.applications ?? [] {
+                        if let error = await app.perform() { errors.append(error) }
+                    }
+                }
+                self.applyingPreset = false
+                self.presetWindow.setSavingEnabled(true)
+                if errors.isEmpty { self.lastPreset = (slot, verify) }
+                self.rebuildMenu()
+                if !errors.isEmpty { self.showError(errors.joined(separator: "\n")) }
+            }
         }
     }
 

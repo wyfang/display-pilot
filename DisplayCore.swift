@@ -165,9 +165,18 @@ struct DisplayPresetEntry: Codable, Equatable {
     var requestedRotation: Int? { controlsGeometry ? rotation : nil }
 }
 
+struct PresetApp: Codable, Equatable {
+    enum Action: String, Codable { case open, quit, unchanged }
+    let bundleID: String
+    let path: String
+    var action: Action
+}
+
 struct DisplayPreset: Codable, Equatable {
     var name: String
     var displays: [DisplayPresetEntry]
+    // Missing in existing V5 presets.
+    var applications: [PresetApp]? = nil
 }
 
 struct PresetCollection: Codable, Equatable {

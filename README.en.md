@@ -12,8 +12,13 @@ A macOS menu bar app for switching an entire multi-display setup with one click.
 - Remember temporarily disconnected displays and restore their configuration when they reconnect
 - Prevent the last active display from being disabled
 - Optional launch at login
+- Open or quit apps when switching presets
 
 ## Usage
+
+Download the macOS ZIP from [GitHub Releases](https://github.com/wyfang/display-pilot/releases/latest), unzip it, and drag Display Pilot.app to Applications. The 2.5 package supports Apple Silicon and Intel.
+
+Add apps at the bottom of “编辑预设…” (Edit Presets). Both presets share the list. Select “打开” (Open) or “退出” (Quit) for each preset, or leave both unchecked to do nothing. Actions run after display settings succeed. Quit requests never force an app to close. Removing an app clears its actions in both presets.
 
 Open “预设切换设置…” (preset switching settings) in the menu bar to choose a delay of 0–60 seconds. Presets run immediately by default. With a five-second delay, selecting a preset or using its menu shortcut starts a visible countdown that you can cancel from the menu.
 

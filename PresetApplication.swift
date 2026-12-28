@@ -397,7 +397,7 @@ final class PresetApplication {
 
     /// Names and ordering are metadata; explicit geometry choices are settings.
     static func settingsUnchanged(executed: DisplayPreset, saved: DisplayPreset) -> Bool {
-        guard executed.name == saved.name, executed.displays.count == saved.displays.count else { return false }
+        guard executed.applications == saved.applications, executed.name == saved.name, executed.displays.count == saved.displays.count else { return false }
         return executed.displays.allSatisfy { entry in
             let matches = saved.displays.filter { $0.identity == entry.identity }
             guard matches.count == 1, let current = matches.first,

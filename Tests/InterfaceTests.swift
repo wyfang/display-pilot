@@ -124,8 +124,38 @@ private enum InterfaceTests {
                      "a slider value displayed as one percent saves exactly one percent")
         let memory = Memory()
         let store = PresetStore(defaults: memory)
+        let legacy = store.load(displays: [display])
+        precondition(legacy.presetA.applications == nil)
+        var configured = legacy
+        configured.presetA.applications = [PresetApp(bundleID: "test.example", path: "/Applications/Example.app", action: .open)]
+        precondition(!PresetApplication.settingsUnchanged(executed: legacy.presetA, saved: configured.presetA))
+        store.save(configured)
+        precondition(store.load(displays: [display]) == configured)
         let controller = PresetWindowController(store: store) { [display] }
         controller.present()
+        let window = controller.window!
+        precondition(window.frame.width == 620)
+        if let screen = window.screen {
+            precondition(abs(window.frame.height - min(828, screen.visibleFrame.height)) < 1)
+        }
+        let root = window.contentView!
+        root.layoutSubtreeIfNeeded()
+        let controls = descendants(root)
+        let panel = controls.first { $0.identifier?.rawValue == "applicationActions" }!
+        let displayRow = controls.first { $0 is DisplayPresetRowView }!
+        precondition(displayRow.convert(displayRow.bounds, to: nil).minY > panel.convert(panel.bounds, to: nil).maxY)
+        let panelHeight = panel.frame.height
+        precondition(panelHeight >= 144)
+        let firstApp = controls.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Example" }!
+        precondition(panel.convert(panel.bounds, to: nil).maxY - firstApp.convert(firstApp.bounds, to: nil).midY < 72)
+        let checks = controls.compactMap { $0 as? NSButton }.filter { ["打开", "退出"].contains($0.title) }.sorted { $0.tag < $1.tag }
+        precondition(checks.map(\.state) == [.on, .off, .off, .off])
+        checks[1].performClick(nil)
+        checks[2].performClick(nil)
+        precondition(checks.map(\.state) == [.off, .on, .on, .off])
+        checks[2].performClick(nil)
+        precondition(checks.map(\.state) == [.off, .on, .off, .off])
+        precondition(store.load(displays: [display]) == configured, "editing must only affect the draft")
         let nameField = descendants(controller.window!.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable }!
         nameField.stringValue = "Unsaved draft"
         controller.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: nameField))
@@ -138,6 +168,18 @@ private enum InterfaceTests {
         precondition(memory.data(forKey: "displayPresetsV5") == before, "save handler enforces operation lock")
         controller.setSavingEnabled(false)
         precondition(!save.isEnabled)
+        controller.canSave = { true }
+        controller.setSavingEnabled(true)
+        _ = save.sendAction(save.action, to: save.target)
+        let updated = store.load(displays: [display])
+        precondition(updated.presetA.applications?.first?.action == .quit)
+        precondition(updated.presetB.applications?.first?.action == .unchanged)
+        controller.window?.close()
+        store.save(legacy)
+        controller.present()
+        root.layoutSubtreeIfNeeded()
+        let emptyPanel = descendants(root).first { $0.identifier?.rawValue == "applicationActions" }!
+        precondition(abs(emptyPanel.frame.height - panelHeight) < 1)
         controller.window?.close()
         print("Interface: duplicate labels, rotation, independent blackout geometry, draft preservation and save lock passed")
     }
