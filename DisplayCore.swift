@@ -1,6 +1,13 @@
 import AppKit
 import CoreGraphics
 
+// macOS resolves the preferred language from CFBundleLocalizations at launch.
+private let usesSimplifiedChinese = Bundle.main.preferredLocalizations.first == "zh-Hans"
+
+func L(_ chinese: @autoclosure () -> String, _ english: @autoclosure () -> String) -> String {
+    usesSimplifiedChinese ? chinese() : english()
+}
+
 @_silgen_name("CGSConfigureDisplayEnabled")
 private func CGSConfigureDisplayEnabled(
     _ config: CGDisplayConfigRef?,
@@ -356,7 +363,7 @@ enum DisplayIdentity {
         let groups = Dictionary(grouping: displays, by: \.identity)
         return displays.map { display in
             guard groups[display.identity]?.count == 1 else {
-                return DisplayInfo(id: display.id, name: display.name + "（身份冲突）", active: display.active,
+                return DisplayInfo(id: display.id, name: display.name + L("（身份冲突）", " (identity conflict)"), active: display.active,
                                    builtin: display.builtin, identity: "unresolved:\(display.identity):\(display.id)",
                                    currentMode: display.currentMode, availableModes: display.availableModes,
                                    legacyIdentity: display.legacyIdentity, canControl: false, rotation: display.rotation)
@@ -458,11 +465,11 @@ final class DisplayController {
 
     func setEnabled(_ enabled: Bool, identity: String) -> Result<Void, AppFailure> {
         guard let display = resolveDisplay(identity: identity) else {
-            return .failure(AppFailure(message: "无法核实这块显示器的身份或连接状态，请重新连接后刷新；旧显示器编号不会被用于切换。"))
+            return .failure(AppFailure(message: L("无法核实这块显示器的身份或连接状态，请重新连接后刷新；旧显示器编号不会被用于切换。", "Cannot verify this display or its connection. Reconnect it and refresh. The previous display ID will not be used.")))
         }
         if display.active == enabled { return .success(()) }
         if !enabled && backend.snapshots(includeModes: false).filter(\.active).count <= 1 {
-            return .failure(AppFailure(message: "为避免黑屏，不能断开最后一块正在使用的屏幕。"))
+            return .failure(AppFailure(message: L("为避免黑屏，不能断开最后一块正在使用的屏幕。", "The last active display must stay connected.")))
         }
         return backend.setEnabled(enabled, display: display)
     }
@@ -471,7 +478,7 @@ final class DisplayController {
         var failures: [String: AppFailure] = [:]
         let valid = requests.filter { request in
             guard let display = resolveDisplay(identity: request.identity), display.active else {
-                failures[request.identity] = AppFailure(message: "无法核实目标显示器，或显示器尚未连接。")
+                failures[request.identity] = AppFailure(message: L("无法核实目标显示器，或显示器尚未连接。", "Cannot verify the target display. Check its connection."))
                 return false
             }
             return true
@@ -551,31 +558,31 @@ struct QuartzDisplayBackend: DisplayBackend {
         // between the menu snapshot and this call.
         guard let current = resolve(identity: display.identity, includeModes: false)
                 ?? (enabled ? resolveRemembered(StoredDisplay(display), includeModes: false) : nil) else {
-            return .failure(AppFailure(message: "显示器连接已变化，无法安全切换，请刷新后重试。"))
+            return .failure(AppFailure(message: L("显示器连接已变化，无法安全切换，请刷新后重试。", "Display connections changed. Refresh and try again.")))
         }
         if current.active == enabled { return .success(()) }
         if !enabled && snapshots(includeModes: false).filter(\.active).count <= 1 {
-            return .failure(AppFailure(message: "为避免黑屏，不能断开最后一块正在使用的屏幕。"))
+            return .failure(AppFailure(message: L("为避免黑屏，不能断开最后一块正在使用的屏幕。", "The last active display must stay connected.")))
         }
         var config: CGDisplayConfigRef?
         let begin = CGBeginDisplayConfiguration(&config)
         guard begin == .success, let config else {
-            return .failure(AppFailure(message: "无法开始修改显示器配置（错误 \(begin.rawValue)）。"))
+            return .failure(AppFailure(message: L("无法开始修改显示器配置（错误 \(begin.rawValue)）。", "Could not start display configuration (error \(begin.rawValue)).")))
         }
         guard let verified = resolve(identity: current.identity, includeModes: false)
                 ?? (enabled ? resolveRemembered(StoredDisplay(current), includeModes: false) : nil),
               verified.id == current.id else {
             CGCancelDisplayConfiguration(config)
-            return .failure(AppFailure(message: "显示器身份已变化，已取消切换。"))
+            return .failure(AppFailure(message: L("显示器身份已变化，已取消切换。", "Display identity changed. Switching was canceled.")))
         }
         let change = CGSConfigureDisplayEnabled(config, current.id, enabled)
         guard change == .success else {
             CGCancelDisplayConfiguration(config)
-            return .failure(AppFailure(message: "macOS 拒绝了这次切换（错误 \(change.rawValue)）。如果屏幕已拔线，请重新插线后再试。"))
+            return .failure(AppFailure(message: L("macOS 拒绝了这次切换（错误 \(change.rawValue)）。如果屏幕已拔线，请重新插线后再试。", "macOS rejected the change (error \(change.rawValue)). If the cable is unplugged, reconnect it and try again.")))
         }
         let complete = CGCompleteDisplayConfiguration(config, .permanently)
         guard complete == .success else {
-            return .failure(AppFailure(message: "显示器配置未能保存（错误 \(complete.rawValue)）。"))
+            return .failure(AppFailure(message: L("显示器配置未能保存（错误 \(complete.rawValue)）。", "Could not save the display configuration (error \(complete.rawValue)).")))
         }
         return .success(())
     }
@@ -585,12 +592,12 @@ struct QuartzDisplayBackend: DisplayBackend {
         var selected: [(identity: String, id: CGDirectDisplayID, requested: DisplayModeInfo, mode: CGDisplayMode)] = []
         for request in requests {
             guard let display = resolve(identity: request.identity, includeModes: true), display.active else {
-                failures[request.identity] = AppFailure(message: "无法核实目标显示器，或显示器尚未连接。")
+                failures[request.identity] = AppFailure(message: L("无法核实目标显示器，或显示器尚未连接。", "Cannot verify the target display. Check its connection."))
                 continue
             }
             let modes = rawDisplayModes(display.id).filter { $0.isUsableForDesktopGUI() }
             guard let mode = modes.first(where: { DisplayModeInfo($0).describesSameMode(as: request.mode) }) else {
-                failures[request.identity] = AppFailure(message: "找不到完全匹配的已保存分辨率 \(request.mode.label)，未改用其它缩放或刷新率。")
+                failures[request.identity] = AppFailure(message: L("找不到完全匹配的已保存分辨率 \(request.mode.label)，未改用其它缩放或刷新率。", "No exact match for \(request.mode.label). Scaling and refresh rate were left unchanged."))
                 continue
             }
             if display.currentMode?.describesSameMode(as: request.mode) == true { continue }
@@ -601,7 +608,7 @@ struct QuartzDisplayBackend: DisplayBackend {
         let begin = CGBeginDisplayConfiguration(&config)
         guard begin == .success, let config else {
             for selection in selected {
-                failures[selection.identity] = AppFailure(message: "无法开始修改分辨率（错误 \(begin.rawValue)）。")
+                failures[selection.identity] = AppFailure(message: L("无法开始修改分辨率（错误 \(begin.rawValue)）。", "Could not start changing resolution (error \(begin.rawValue))."))
             }
             return failures
         }
@@ -609,18 +616,18 @@ struct QuartzDisplayBackend: DisplayBackend {
         for selection in selected {
             guard uuidOrHardwareIdentity(selection.id) == selection.identity,
                   CGDisplayIsActive(selection.id) != 0 else {
-                failures[selection.identity] = AppFailure(message: "显示器身份或连接已变化，未修改分辨率。")
+                failures[selection.identity] = AppFailure(message: L("显示器身份或连接已变化，未修改分辨率。", "Display identity or connection changed. Resolution was left unchanged."))
                 continue
             }
             let change = CGConfigureDisplayWithDisplayMode(config, selection.id, selection.mode, nil)
             if change == .success { configured.append(selection.identity) }
-            else { failures[selection.identity] = AppFailure(message: "macOS 拒绝了分辨率 \(selection.requested.label)（错误 \(change.rawValue)）。") }
+            else { failures[selection.identity] = AppFailure(message: L("macOS 拒绝了分辨率 \(selection.requested.label)（错误 \(change.rawValue)）。", "macOS rejected \(selection.requested.label) (error \(change.rawValue)).")) }
         }
         guard !configured.isEmpty else { CGCancelDisplayConfiguration(config); return failures }
         let complete = CGCompleteDisplayConfiguration(config, .permanently)
         if complete != .success {
             for identity in configured {
-                failures[identity] = AppFailure(message: "分辨率配置未能保存（错误 \(complete.rawValue)）。")
+                failures[identity] = AppFailure(message: L("分辨率配置未能保存（错误 \(complete.rawValue)）。", "Could not save the resolution (error \(complete.rawValue))."))
             }
         }
         return failures
@@ -675,7 +682,7 @@ struct QuartzDisplayBackend: DisplayBackend {
         if let screen = NSScreen.screens.first(where: {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
         }) { return screen.localizedName }
-        return CGDisplayIsBuiltin(id) != 0 ? "内置显示器" : "外接显示器 \(id)"
+        return CGDisplayIsBuiltin(id) != 0 ? L("内置显示器", "Built-in Display") : L("外接显示器 \(id)", "External Display \(id)")
     }
 }
 
@@ -688,8 +695,8 @@ final class PresetStore {
     func load(displays: [DisplayInfo]) -> PresetCollection {
         let decoded = loadStoredCollection()
         var collection = decoded?.collection ?? PresetCollection(
-            presetA: DisplayPreset(name: "预设 A", displays: []),
-            presetB: DisplayPreset(name: "预设 B", displays: [])
+            presetA: DisplayPreset(name: L("预设 A", "Preset A"), displays: []),
+            presetB: DisplayPreset(name: L("预设 B", "Preset B"), displays: [])
         )
         let original = collection
         let ignored = DisplayIdentity.ignoredVirtualIdentities(defaults: defaults, displays: displays)
@@ -702,6 +709,9 @@ final class PresetStore {
         synchronize(&collection.presetA, with: displays, defaultBrightness: legacyBrightness("presetA", fallback: 0.35), learnMissingModes: migrating)
         synchronize(&collection.presetB, with: displays, defaultBrightness: legacyBrightness("presetB", fallback: 0.80), learnMissingModes: migrating)
         if collection != original || defaults.data(forKey: storageKey) == nil { save(collection) }
+        // Translate only the original default labels, never custom preset names.
+        if ["预设 A", "Preset A"].contains(collection.presetA.name) { collection.presetA.name = L("预设 A", "Preset A") }
+        if ["预设 B", "Preset B"].contains(collection.presetB.name) { collection.presetB.name = L("预设 B", "Preset B") }
         return collection
     }
 

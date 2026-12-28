@@ -27,7 +27,7 @@ extension PresetApp {
     @MainActor func perform() async -> String? {
         if action == .unchanged { return nil }
         guard Self.selectableID(for: url) == bundleID else {
-            return "无法确认「\(name)」的位置或身份，请重新添加。"
+            return L("无法确认「\(name)」的位置或身份，请重新添加。", "Cannot verify “\(name)”. Remove it and add it again.")
         }
         if satisfied { return nil }
         switch action {
@@ -38,11 +38,11 @@ extension PresetApp {
             do {
                 _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
             } catch {
-                return "无法打开「\(name)」：\(error.localizedDescription)"
+                return L("无法打开「\(name)」：\(error.localizedDescription)", "Could not open “\(name)”: \(error.localizedDescription)")
             }
         case .quit:
             for app in instances where !app.terminate() && !app.isTerminated {
-                return "「\(name)」拒绝退出。"
+                return L("「\(name)」拒绝退出。", "“\(name)” declined the quit request.")
             }
         }
         for _ in 0..<50 {
@@ -50,7 +50,7 @@ extension PresetApp {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         if satisfied { return nil }
-        return action == .quit ? "「\(name)」尚未退出，请检查是否有待保存的文稿。" : "未确认「\(name)」已打开。"
+        return action == .quit ? L("「\(name)」尚未退出，请检查是否有待保存的文稿。", "“\(name)” is still running. Check for unsaved documents.") : L("未确认「\(name)」已打开。", "Could not confirm that “\(name)” opened.")
     }
 }
 
@@ -66,7 +66,7 @@ final class DisplayPresetRowView: NSBox {
     private let contrastValue = NSTextField(labelWithString: "")
     private let modePopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let rotationPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let geometryButton = NSButton(checkboxWithTitle: "应用分辨率与旋转", target: nil, action: nil)
+    private let geometryButton = NSButton(checkboxWithTitle: L("应用分辨率与旋转", "Apply resolution and rotation"), target: nil, action: nil)
     private let rotationHint = NSTextField(wrappingLabelWithString: "")
     var onChange: ((DisplayPresetEntry) -> Void)?
 
@@ -98,7 +98,7 @@ final class DisplayPresetRowView: NSBox {
         enabledButton.action = #selector(enabledChanged)
         enabledButton.font = .systemFont(ofSize: 14, weight: .semibold)
 
-        let status = NSTextField(labelWithString: display.active ? "当前已开启" : "当前已关闭")
+        let status = NSTextField(labelWithString: display.active ? L("当前已开启", "Currently on") : L("当前已关闭", "Currently off"))
         status.textColor = .secondaryLabelColor
         status.alignment = .right
 
@@ -123,7 +123,7 @@ final class DisplayPresetRowView: NSBox {
         rotationPopup.target = self
         rotationPopup.action = #selector(rotationChanged)
         rotationPopup.identifier = NSUserInterfaceItemIdentifier("presetRotation")
-        rotationPopup.addItem(withTitle: "跟随当前")
+        rotationPopup.addItem(withTitle: L("跟随当前", "Keep current"))
         for angle in DisplayRotation.angles {
             let item = NSMenuItem(title: "\(angle)°", action: nil, keyEquivalent: "")
             item.representedObject = NSNumber(value: angle)
@@ -135,11 +135,11 @@ final class DisplayPresetRowView: NSBox {
         geometryButton.identifier = NSUserInterfaceItemIdentifier("presetGeometry")
 
         let grid = NSGridView(views: [
-            [fieldLabel("亮度"), brightnessSlider, brightnessValue],
-            [fieldLabel("对比度调整"), contrastSlider, contrastValue],
-            [fieldLabel("显示模式"), geometryButton, NSView()],
-            [fieldLabel("旋转"), rotationPopup, NSView()],
-            [fieldLabel("分辨率"), modePopup, NSView()]
+            [fieldLabel(L("亮度", "Brightness")), brightnessSlider, brightnessValue],
+            [fieldLabel(L("对比度调整", "Contrast")), contrastSlider, contrastValue],
+            [fieldLabel(L("显示模式", "Display mode")), geometryButton, NSView()],
+            [fieldLabel(L("旋转", "Rotation")), rotationPopup, NSView()],
+            [fieldLabel(L("分辨率", "Resolution")), modePopup, NSView()]
         ])
         grid.column(at: 0).width = 88
         grid.column(at: 1).xPlacement = .fill
@@ -147,7 +147,7 @@ final class DisplayPresetRowView: NSBox {
         grid.rowSpacing = 10
         grid.columnSpacing = 10
 
-        let hint = NSTextField(wrappingLabelWithString: "对比度 0% 为默认；负值更柔和，正值更强烈。")
+        let hint = NSTextField(wrappingLabelWithString: L("对比度 0% 为默认；负值更柔和，正值更强烈。", "Contrast defaults to 0%. Lower values soften contrast and higher values increase it."))
         hint.textColor = .tertiaryLabelColor
         hint.font = .systemFont(ofSize: 11)
         rotationHint.font = .systemFont(ofSize: 11)
@@ -186,11 +186,11 @@ final class DisplayPresetRowView: NSBox {
         modes = available
         if let saved = entry.mode, saved.matchingMode(in: modes) == nil { modes.append(saved) }
         modePopup.removeAllItems()
-        modePopup.addItem(withTitle: "保持当前")
+        modePopup.addItem(withTitle: L("保持当前", "Keep current"))
         for mode in modes {
             let unavailable = mode.matchingMode(in: available) == nil
             let pendingRotation = entry.rotation != nil && entry.rotation != display.rotation
-            let suffix = unavailable ? " · 当前不可用" : (pendingRotation ? " · 旋转后可选" : "")
+            let suffix = unavailable ? L(" · 当前不可用", " · Unavailable") : (pendingRotation ? L(" · 旋转后可选", " · Available after rotation") : "")
             let item = NSMenuItem(title: mode.label + suffix, action: nil, keyEquivalent: "")
             item.representedObject = mode
             modePopup.menu?.addItem(item)
@@ -219,17 +219,17 @@ final class DisplayPresetRowView: NSBox {
         rotationPopup.isEnabled = entry.enabled && entry.controlsGeometry
         rotationPopup.selectItem(at: entry.rotation.flatMap { DisplayRotation.angles.firstIndex(of: $0).map { $0 + 1 } } ?? 0)
         if !entry.controlsGeometry {
-            rotationHint.stringValue = "仅调整连接、亮度和对比度；已保存的分辨率与旋转设置仍会保留。"
+            rotationHint.stringValue = L("仅调整连接、亮度和对比度；已保存的分辨率与旋转设置仍会保留。", "Only connection, brightness and contrast will change. Saved resolution and rotation are retained.")
             rotationHint.textColor = .tertiaryLabelColor
         } else if entry.rotation == nil, let saved = entry.mode, let current = display.currentMode,
            !saved.hasSameOrientation(as: current) {
-            rotationHint.stringValue = "已保存分辨率与当前屏幕方向不同，请选择旋转角度；竖屏需明确选择 90° 或 270°。"
+            rotationHint.stringValue = L("已保存分辨率与当前屏幕方向不同，请选择旋转角度；竖屏需明确选择 90° 或 270°。", "The saved resolution has a different orientation. Choose 90° or 270° for portrait.")
             rotationHint.textColor = .systemOrange
         } else if let target = entry.requestedRotation, let current = display.rotation, target != current {
-            rotationHint.stringValue = "当前旋转 \(current)°，应用预设时将切换为 \(target)°。"
+            rotationHint.stringValue = L("当前旋转 \(current)°，应用预设时将切换为 \(target)°。", "Applying this preset will rotate the display from \(current)° to \(target)°.")
             rotationHint.textColor = .systemOrange
         } else {
-            rotationHint.stringValue = "“跟随当前”保留系统方向；指定角度时由 macOS 旋转显示器。"
+            rotationHint.stringValue = L("“跟随当前”保留系统方向；指定角度时由 macOS 旋转显示器。", "“Keep current” preserves the orientation. Choose an angle to rotate the display.")
             rotationHint.textColor = .tertiaryLabelColor
         }
     }
@@ -291,17 +291,17 @@ final class DisplayPresetRowView: NSBox {
 final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
     private let store: PresetStore
     private let displayProvider: () -> [DisplayInfo]
-    private let segmented = NSSegmentedControl(labels: ["预设 A", "预设 B"], trackingMode: .selectOne, target: nil, action: nil)
+    private let segmented = NSSegmentedControl(labels: [L("预设 A", "Preset A"), L("预设 B", "Preset B")], trackingMode: .selectOne, target: nil, action: nil)
     private let nameField = NSTextField(string: "")
     private let listStack = NSStackView()
     private var displays: [DisplayInfo] = []
     private var draft = PresetCollection(
-        presetA: DisplayPreset(name: "预设 A", displays: []),
-        presetB: DisplayPreset(name: "预设 B", displays: [])
+        presetA: DisplayPreset(name: L("预设 A", "Preset A"), displays: []),
+        presetB: DisplayPreset(name: L("预设 B", "Preset B"), displays: [])
     )
     var onSave: (() -> Void)?
     var canSave: () -> Bool = { true }
-    private let saveButton = NSButton(title: "保存", target: nil, action: nil)
+    private let saveButton = NSButton(title: L("保存", "Save"), target: nil, action: nil)
 
     func setSavingEnabled(_ enabled: Bool) { saveButton.isEnabled = enabled }
 
@@ -314,7 +314,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "编辑显示器预设"
+        window.title = L("编辑显示器预设", "Edit Display Presets")
         window.minSize = NSSize(width: 620, height: 440)
         if let available = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
             var frame = window.frame
@@ -351,15 +351,15 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         segmented.target = self
         segmented.action = #selector(segmentChanged)
 
-        let nameLabel = NSTextField(labelWithString: "名称")
-        nameField.placeholderString = "输入预设名称"
+        let nameLabel = NSTextField(labelWithString: L("名称", "Name"))
+        nameField.placeholderString = L("输入预设名称", "Enter a preset name")
         nameField.delegate = self
         let header = NSStackView(views: [segmented, nameLabel, nameField])
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 10
 
-        let description = NSTextField(wrappingLabelWithString: "在菜单栏用 ⌘1 / ⌘2 切换预设。显示器设置成功后执行应用操作。")
+        let description = NSTextField(wrappingLabelWithString: L("在菜单栏用 ⌘1 / ⌘2 切换预设。显示器设置成功后执行应用操作。", "Use ⌘1 / ⌘2 in the menu bar. App actions run after display settings succeed."))
         description.textColor = .secondaryLabelColor
 
         listStack.orientation = .vertical
@@ -387,7 +387,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         save.target = self
         save.action = #selector(savePressed)
         save.keyEquivalent = "\r"
-        let cancel = NSButton(title: "取消", target: self, action: #selector(cancelPressed))
+        let cancel = NSButton(title: L("取消", "Cancel"), target: self, action: #selector(cancelPressed))
         let buttons = NSStackView(views: [cancel, save])
         buttons.orientation = .horizontal
         buttons.spacing = 8
@@ -430,7 +430,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         nameField.stringValue = preset.name
         defer { appendAppControls() }
         if displays.isEmpty && preset.displays.isEmpty {
-            let empty = NSTextField(wrappingLabelWithString: "未检测到显示器。连接显示器后重新打开此窗口。")
+            let empty = NSTextField(wrappingLabelWithString: L("未检测到显示器。连接显示器后重新打开此窗口。", "No displays detected. Connect a display and reopen this window."))
             empty.textColor = .secondaryLabelColor
             listStack.addArrangedSubview(empty)
             empty.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
@@ -439,7 +439,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
 
         let knownIdentities = Set(displays.map(\.identity))
         let unresolved = preset.displays.filter { !knownIdentities.contains($0.identity) }.map { entry in
-            DisplayInfo(id: 0, name: entry.name + " · 待重新绑定", active: false, builtin: false,
+            DisplayInfo(id: 0, name: entry.name + L(" · 待重新绑定", " · Reconnect to identify"), active: false, builtin: false,
                         identity: entry.identity, currentMode: nil, availableModes: [], canControl: false)
         }
         for display in displays + unresolved {
@@ -503,13 +503,13 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             return button
         }
-        let title = NSTextField(labelWithString: "应用操作")
+        let title = NSTextField(labelWithString: L("应用操作", "App Actions"))
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        let hint = NSTextField(labelWithString: apps.isEmpty ? "添加应用后可分别设置两个预设" : "不勾选则保持现状")
+        let hint = NSTextField(labelWithString: apps.isEmpty ? L("添加应用后可分别设置两个预设", "Add apps below") : L("不勾选则保持现状", "Blank = no action"))
         hint.textColor = .secondaryLabelColor
         hint.font = .systemFont(ofSize: 11)
         hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let add = symbol("plus.circle", "添加应用", #selector(addApplication))
+        let add = symbol("plus.circle", L("添加应用", "Add App"), #selector(addApplication))
         for label in columnNames {
             label.removeFromSuperview()
             label.alignment = .center
@@ -527,7 +527,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         let listHeight = CGFloat(capacity) * rowHeight
         guard !apps.isEmpty else {
             let placeholder = NSView()
-            let choose = NSButton(title: "添加应用…", target: self, action: #selector(addApplication))
+            let choose = NSButton(title: L("添加应用…", "Add App…"), target: self, action: #selector(addApplication))
             choose.translatesAutoresizingMaskIntoConstraints = false
             placeholder.addSubview(choose)
             body.addArrangedSubview(placeholder)
@@ -575,7 +575,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
             let columns = [draft.presetA, draft.presetB].enumerated().map { slot, preset in
                 let current = preset.applications?.first { $0.bundleID == app.bundleID }?.action
                 let buttons = [PresetApp.Action.open, .quit].enumerated().map { offset, action in
-                    let button = NSButton(checkboxWithTitle: action == .open ? "打开" : "退出",
+                    let button = NSButton(checkboxWithTitle: action == .open ? L("打开", "Open") : L("退出", "Quit"),
                                           target: self, action: #selector(changeAction(_:)))
                     button.tag = index * 4 + slot * 2 + offset
                     button.state = current == action ? .on : .off
@@ -589,7 +589,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
                 group.heightAnchor.constraint(equalToConstant: rowHeight).isActive = true
                 return group
             }
-            let remove = symbol("minus.circle", "从两个预设中移除「\(app.name)」", #selector(removeApplication(_:)))
+            let remove = symbol("minus.circle", L("从两个预设中移除「\(app.name)」", "Remove “\(app.name)” from both presets"), #selector(removeApplication(_:)))
             remove.tag = index
             row([icon, label, NSView()] + columns + [remove], in: rows)
         }
@@ -599,12 +599,12 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.prompt = "添加"
+        panel.prompt = L("添加", "Add")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let id = PresetApp.selectableID(for: url),
               !sharedApps.contains(where: { $0.bundleID == id }) else {
             let alert = NSAlert()
-            alert.messageText = "此应用已添加或不支持预设操作"
+            alert.messageText = L("此应用已添加或不支持预设操作", "This app is already listed or does not support preset actions.")
             alert.runModal()
             return
         }
@@ -662,10 +662,10 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
     private func updateSegmentLabels() {
         let nameA = draft.presetA.name.trimmingCharacters(in: .whitespacesAndNewlines)
         let nameB = draft.presetB.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        columnNames[0].stringValue = nameA.isEmpty ? "预设 A" : nameA
-        columnNames[1].stringValue = nameB.isEmpty ? "预设 B" : nameB
-        segmented.setLabel(nameA.isEmpty ? "预设 A" : nameA, forSegment: 0)
-        segmented.setLabel(nameB.isEmpty ? "预设 B" : nameB, forSegment: 1)
+        columnNames[0].stringValue = nameA.isEmpty ? L("预设 A", "Preset A") : nameA
+        columnNames[1].stringValue = nameB.isEmpty ? L("预设 B", "Preset B") : nameB
+        segmented.setLabel(nameA.isEmpty ? L("预设 A", "Preset A") : nameA, forSegment: 0)
+        segmented.setLabel(nameB.isEmpty ? L("预设 B", "Preset B") : nameB, forSegment: 1)
     }
 
     @objc private func savePressed() {
@@ -673,15 +673,15 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         window?.makeFirstResponder(nil)
         draft.presetA.name = draft.presetA.name.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.presetB.name = draft.presetB.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if draft.presetA.name.isEmpty { draft.presetA.name = "预设 A" }
-        if draft.presetB.name.isEmpty { draft.presetB.name = "预设 B" }
+        if draft.presetA.name.isEmpty { draft.presetA.name = L("预设 A", "Preset A") }
+        if draft.presetB.name.isEmpty { draft.presetB.name = L("预设 B", "Preset B") }
         guard draft.presetA.displays.contains(where: \.enabled),
               draft.presetB.displays.contains(where: \.enabled) else {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "每个预设至少要开启一块显示器"
-            alert.informativeText = "这样可以避免应用预设后出现黑屏。"
-            alert.addButton(withTitle: "好")
+            alert.messageText = L("每个预设至少要开启一块显示器", "Each preset needs at least one active display")
+            alert.informativeText = L("这样可以避免应用预设后出现黑屏。", "This keeps a screen available when you switch presets.")
+            alert.addButton(withTitle: L("好", "OK"))
             alert.runModal()
             return
         }
@@ -763,18 +763,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.removeAllItems()
         menu.autoenablesItems = false
         menu.delegate = self
-        let title = NSMenuItem(title: "显示器连接", action: nil, keyEquivalent: "")
+        let title = NSMenuItem(title: L("显示器连接", "Display Connections"), action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
 
         let displays = displayController.displays(includeModes: false)
         if displays.isEmpty {
-            let empty = NSMenuItem(title: "未检测到显示器", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: L("未检测到显示器", "No Displays Detected"), action: nil, keyEquivalent: "")
             empty.isEnabled = false
             menu.addItem(empty)
         } else {
             for display in displays {
-                let state = display.active ? "已连接" : (display.canControl ? "已断开" : "离线 · 请重新连接")
+                let state = display.active ? L("已连接", "Connected") : (display.canControl ? L("已断开", "Disconnected") : L("离线 · 请重新连接", "Offline · Reconnect"))
                 let item = NSMenuItem(title: "\(display.name) · \(state)", action: #selector(toggleDisplay(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = display.identity
@@ -799,9 +799,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             let item = lastPreset.slot == "A" ? a : b
             if lastPreset.verified {
                 item.state = .on
-                item.title += "（上次已核验）"
+                item.title += L("（上次已核验）", " (last verified)")
             } else {
-                item.title += "（已发送）"
+                item.title += L("（已发送）", " (sent)")
             }
         }
         a.isEnabled = !presetBusy
@@ -814,23 +814,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             cancelCountdownItem = cancel
             updateCountdownIndicator()
         } else if applyingPreset {
-            let progress = NSMenuItem(title: "正在应用预设…", action: nil, keyEquivalent: "")
+            let progress = NSMenuItem(title: L("正在应用预设…", "Applying preset…"), action: nil, keyEquivalent: "")
             progress.isEnabled = false
             menu.addItem(progress)
         }
-        let edit = actionItem("编辑预设…", #selector(openPresetSettings))
+        let edit = actionItem(L("编辑预设…", "Edit Presets…"), #selector(openPresetSettings))
         edit.isEnabled = !presetBusy
         menu.addItem(edit)
-        let options = actionItem("预设切换设置…", #selector(openSwitchOptions))
+        let options = actionItem(L("预设切换设置…", "Preset Switching…"), #selector(openSwitchOptions))
         options.isEnabled = !presetBusy
         menu.addItem(options)
 
         menu.addItem(.separator())
-        menu.addItem(actionItem("刷新显示器", #selector(refresh), key: "r"))
-        menu.addItem(actionItem("打开 BetterDisplay", #selector(openBetterDisplay)))
+        menu.addItem(actionItem(L("刷新显示器", "Refresh Displays"), #selector(refresh), key: "r"))
+        menu.addItem(actionItem(L("打开 BetterDisplay", "Open BetterDisplay"), #selector(openBetterDisplay)))
         menu.addItem(launchAtLoginMenuItem())
         menu.addItem(.separator())
-        menu.addItem(actionItem("退出 Display Pilot", #selector(quit), key: "q"))
+        menu.addItem(actionItem(L("退出 Display Pilot", "Quit Display Pilot"), #selector(quit), key: "q"))
         if statusItem.menu !== menu { statusItem.menu = menu }
     }
 
@@ -861,7 +861,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let collection = presetStore.load(displays: displays)
         let preset = slot == "B" ? collection.presetB : collection.presetA
         guard preset.displays.contains(where: \.enabled) else {
-            showError("\(preset.name) 没有设置要开启的显示器，请先编辑预设。")
+            showError(L("\(preset.name) 没有设置要开启的显示器，请先编辑预设。", "Edit “\(preset.name)” to enable at least one display."))
             return
         }
         presetWindow.setSavingEnabled(false)
@@ -877,8 +877,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         button?.imagePosition = seconds > 0 ? .imageLeading : .imageOnly
         button?.title = seconds > 0 ? "\(seconds)s" : ""
         if seconds > 0, let name = pendingPresetName {
-            button?.toolTip = "\(seconds) 秒后应用「\(name)」"
-            cancelCountdownItem?.title = "取消切换「\(name)」（剩余 \(seconds) 秒）"
+            button?.toolTip = L("\(seconds) 秒后应用「\(name)」", "Applying “\(name)” in \(seconds)s")
+            cancelCountdownItem?.title = L("取消切换「\(name)」（剩余 \(seconds) 秒）", "Cancel switch to “\(name)” (\(seconds)s left)")
         } else {
             button?.toolTip = nil
         }
@@ -903,7 +903,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             var errors = errors
             let saved = self.presetStore.load(displays: self.displayController.displays(includeModes: false))
             if !PresetApplication.settingsUnchanged(executed: preset, saved: slot == "B" ? saved.presetB : saved.presetA) {
-                errors.append("预设在应用过程中已变化，请重新应用。")
+                errors.append(L("预设在应用过程中已变化，请重新应用。", "The preset changed while it was being applied. Apply it again."))
             }
             Task { @MainActor in
                 if errors.isEmpty {
@@ -925,9 +925,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let title: String
         switch service.status {
         case .requiresApproval:
-            title = "开机自启动（需在系统设置中允许）"
+            title = L("开机自启动（需在系统设置中允许）", "Launch at Login (Allow in System Settings)")
         default:
-            title = "开机自启动"
+            title = L("开机自启动", "Launch at Login")
         }
         let item = actionItem(title, #selector(toggleLaunchAtLogin))
         item.state = service.status == .enabled ? .on : (service.status == .requiresApproval ? .mixed : .off)
@@ -952,7 +952,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             }
             rebuildMenu()
         } catch {
-            showError("无法修改开机自启动设置：\(error.localizedDescription)")
+            showError(L("无法修改开机自启动设置：\(error.localizedDescription)", "Could not change the launch at login setting: \(error.localizedDescription)"))
         }
     }
 
@@ -965,12 +965,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         let delay = NSComboBox(frame: .zero)
         delay.addItems(withObjectValues: ["0", "1", "3", "5", "10", "30", "60"])
         delay.stringValue = String(startDelay.seconds)
-        delay.setAccessibilityLabel("开始前等待的秒数")
+        delay.setAccessibilityLabel(L("开始前等待的秒数", "Delay in seconds before switching"))
         delay.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        let row = NSStackView(views: [NSTextField(labelWithString: "开始前等待"), delay,
-                                      NSTextField(labelWithString: "秒")])
+        let row = NSStackView(views: [NSTextField(labelWithString: L("开始前等待", "Delay")), delay,
+                                      NSTextField(labelWithString: L("秒", "seconds"))])
         row.orientation = .horizontal
-        let verify = NSButton(checkboxWithTitle: "智能核验亮度与对比度", target: nil, action: nil)
+        let verify = NSButton(checkboxWithTitle: L("智能核验亮度与对比度", "Verify brightness and contrast"), target: nil, action: nil)
         verify.state = verifyVisualSettings ? .on : .off
         let controls = NSStackView(views: [row, verify])
         controls.orientation = .vertical
@@ -978,11 +978,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         controls.spacing = 10
         controls.frame = NSRect(x: 0, y: 0, width: 265, height: 62)
         let alert = NSAlert()
-        alert.messageText = "预设切换设置"
-        alert.informativeText = "延时可设为 0–60 秒，倒计时期间可取消。智能核验会等待读数稳定，仅对连续两次偏离目标的项目补发一次。关闭后，每块屏幕只发送一次设置。"
+        alert.messageText = L("预设切换设置", "Preset Switching")
+        alert.informativeText = L("延时可设为 0–60 秒，倒计时期间可取消。智能核验会等待读数稳定，仅对连续两次偏离目标的项目补发一次。关闭后，每块屏幕只发送一次设置。", "Set a delay of 0–60 seconds. You can cancel during the countdown. Verification waits for stable readings and retries once after two consecutive mismatches. With verification off, settings are sent once per display.")
         alert.accessoryView = controls
-        alert.addButton(withTitle: "保存")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L("保存", "Save"))
+        alert.addButton(withTitle: L("取消", "Cancel"))
         alert.window.initialFirstResponder = delay
         NSApp.activate(ignoringOtherApps: true)
         while alert.runModal() == .alertFirstButtonReturn {
@@ -992,7 +992,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 verifyVisualSettings = verify.state == .on
                 return
             }
-            alert.informativeText = "请输入 0 到 60 之间的整数秒数。"
+            alert.informativeText = L("请输入 0 到 60 之间的整数秒数。", "Enter a whole number of seconds from 0 to 60.")
         }
     }
     @objc private func refresh() { rebuildMenu() }
@@ -1006,9 +1006,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private func showError(_ message: String) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "操作没有完成"
+        alert.messageText = L("操作没有完成", "Action Incomplete")
         alert.informativeText = message
-        alert.addButton(withTitle: "好")
+        alert.addButton(withTitle: L("好", "OK"))
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }

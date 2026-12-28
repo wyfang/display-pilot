@@ -103,7 +103,7 @@ final class BetterDisplayBridge {
         onMain {
             guard !fields.isEmpty else { completion(.success(())); return }
             guard (0...1).contains(target.brightness), (-0.9...0.9).contains(target.contrast) else {
-                completion(.failure(AppFailure(message: "预设中的亮度或对比度数值无效，请重新编辑预设。")))
+                completion(.failure(AppFailure(message: L("预设中的亮度或对比度数值无效，请重新编辑预设。", "Edit the preset to correct invalid brightness or contrast values."))))
                 return
             }
             var parameters: [String: String?] = ["displayID": String(displayID)]
@@ -147,8 +147,8 @@ final class BetterDisplayBridge {
             case .failure(let failure): completion(.failure(failure))
             case .success(let payload):
                 guard let payload, let value = Double(payload.trimmingCharacters(in: .whitespacesAndNewlines)), value.isFinite else {
-                    let label = ["brightness": "亮度", "contrast": "对比度"][feature] ?? feature
-                    completion(.failure(AppFailure(message: "BetterDisplay 未返回可验证的\(label)数值。")))
+                    let label = ["brightness": L("亮度", "Brightness"), "contrast": L("对比度", "Contrast")][feature] ?? feature
+                    completion(.failure(AppFailure(message: L("BetterDisplay 未返回可验证的\(label)数值。", "BetterDisplay did not return a valid reading for \(label)."))))
                     return
                 }
                 completion(.success(value))
@@ -161,18 +161,18 @@ final class BetterDisplayBridge {
         completion: @escaping (Result<String?, AppFailure>) -> Void
     ) {
         guard let prefix = transport.runningApplicationPrefix() else {
-            completion(.failure(AppFailure(message: "BetterDisplay 未运行，请先打开 BetterDisplay 再应用预设。")))
+            completion(.failure(AppFailure(message: L("BetterDisplay 未运行，请先打开 BetterDisplay 再应用预设。", "Open BetterDisplay before applying this preset."))))
             return
         }
         let uuid = UUID().uuidString
         let request = Request(uuid: uuid, commands: commands, parameters: parameters)
         guard let data = try? JSONEncoder().encode(request), let json = String(data: data, encoding: .utf8) else {
-            completion(.failure(AppFailure(message: "无法生成 BetterDisplay 指令。")))
+            completion(.failure(AppFailure(message: L("无法生成 BetterDisplay 指令。", "Could not create the BetterDisplay command."))))
             return
         }
         pending[uuid] = PendingRequest(completion: completion)
         let cancel = transport.schedule(after: timeout) { [weak self] in
-            self?.finish(uuid, result: .failure(AppFailure(message: "BetterDisplay 响应超时，请确认应用仍在运行，并在其设置中启用 CLI 和通知集成。", reason: .unconfirmed)))
+            self?.finish(uuid, result: .failure(AppFailure(message: L("BetterDisplay 响应超时，请确认应用仍在运行，并在其设置中启用 CLI 和通知集成。", "BetterDisplay timed out. Check that it is running and that CLI and notification integration are enabled."), reason: .unconfirmed)))
         }
         pending[uuid]?.cancelTimeout = cancel
         transport.postRequest(json, prefix: prefix)
@@ -183,14 +183,14 @@ final class BetterDisplayBridge {
         guard let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let uuid = envelope["uuid"] as? String, pending[uuid] != nil else { return }
         guard let response = try? JSONDecoder().decode(Response.self, from: data), let succeeded = response.result else {
-            finish(uuid, result: .failure(AppFailure(message: "BetterDisplay 返回了无法确认成功状态的响应。", reason: .unconfirmed)))
+            finish(uuid, result: .failure(AppFailure(message: L("BetterDisplay 返回了无法确认成功状态的响应。", "Could not confirm success from the BetterDisplay response."), reason: .unconfirmed)))
             return
         }
         if succeeded {
             finish(uuid, result: .success(response.payload))
         } else {
             let detail = response.payload?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let message = detail.isEmpty ? "BetterDisplay 拒绝了请求。" : "BetterDisplay 拒绝了请求：\(detail)"
+            let message = detail.isEmpty ? L("BetterDisplay 拒绝了请求。", "BetterDisplay rejected the request.") : L("BetterDisplay 拒绝了请求：\(detail)", "BetterDisplay rejected the request: \(detail)")
             finish(uuid, result: .failure(AppFailure(message: message,
                 reason: detail.localizedCaseInsensitiveContains("pro required") ? .requiresPro : .general)))
         }
@@ -218,13 +218,13 @@ final class BetterDisplayBridge {
                     ?? workspace.urlForApplication(withBundleIdentifier: $0)
             }.first
             guard let url else {
-                completion(.failure(AppFailure(message: "没有找到 BetterDisplay，请先安装 BetterDisplay。")))
+                completion(.failure(AppFailure(message: L("没有找到 BetterDisplay，请先安装 BetterDisplay。", "Install BetterDisplay first."))))
                 return
             }
             workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
                 self.onMain {
                     if let error {
-                        completion(.failure(AppFailure(message: "无法打开 BetterDisplay：\(error.localizedDescription)")))
+                        completion(.failure(AppFailure(message: L("无法打开 BetterDisplay：\(error.localizedDescription)", "Could not open BetterDisplay: \(error.localizedDescription)"))))
                     } else {
                         completion(.success(()))
                     }
@@ -237,7 +237,7 @@ final class BetterDisplayBridge {
         openApp { result in
             if case .failure(let failure) = result {
                 let alert = NSAlert()
-                alert.messageText = "无法打开 BetterDisplay"
+                alert.messageText = L("无法打开 BetterDisplay", "Could Not Open BetterDisplay")
                 alert.informativeText = failure.message
                 alert.runModal()
             }

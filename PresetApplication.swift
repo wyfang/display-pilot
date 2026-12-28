@@ -15,7 +15,7 @@ final class PresetApplication {
         var readVisual: VisualRead
         var schedule: (TimeInterval, @escaping () -> Void) -> Void
         var setRotation: RotationOperation = { _, _, completion in
-            completion(.failure(AppFailure(message: "当前环境不支持旋转显示器。")))
+            completion(.failure(AppFailure(message: L("当前环境不支持旋转显示器。", "Display rotation is unavailable on this system."))))
         }
     }
 
@@ -50,11 +50,11 @@ final class PresetApplication {
     func apply(_ preset: DisplayPreset, verifyVisualSettings: Bool = true, completion: @escaping ([String]) -> Void) -> Bool {
         guard !isRunning else { return false }
         guard preset.displays.contains(where: \.enabled) else {
-            completion(["预设没有设置要开启的显示器，请先编辑预设。"])
+            completion([L("预设没有设置要开启的显示器，请先编辑预设。", "Edit the preset to enable at least one display.")])
             return false
         }
         guard Set(preset.displays.map(\.identity)).count == preset.displays.count else {
-            completion(["预设包含重复的显示器，请先编辑预设。"])
+            completion([L("预设包含重复的显示器，请先编辑预设。", "Remove duplicate displays from the preset.")])
             return false
         }
         isRunning = true
@@ -168,7 +168,7 @@ final class PresetApplication {
             // Reconnection can initially expose only a partial mode list. Keep
             // waiting for the saved mode instead of applying an approximate one.
             guard requested.matchingMode(in: display.availableModes) != nil else {
-                context.modeFailures[entry.identity] = "找不到完全匹配的已保存分辨率 \(requested.label)，未改用其它缩放或刷新率。"
+                context.modeFailures[entry.identity] = L("找不到完全匹配的已保存分辨率 \(requested.label)，未改用其它缩放或刷新率。", "No exact match for \(requested.label). Scaling and refresh rate were left unchanged.")
                 return nil
             }
             // An exact, currently available mode can be applied independently
@@ -224,12 +224,12 @@ final class PresetApplication {
             }
             var details: [String] = []
             if fields.contains(.brightness) {
-                details.append("亮度目标 \(percent(target.desired.brightness))，实际 \(percent(actual.brightness))")
+                details.append(L("亮度目标 \(percent(target.desired.brightness))，实际 \(percent(actual.brightness))", "brightness expected \(percent(target.desired.brightness)), actual \(percent(actual.brightness))"))
             }
             if fields.contains(.contrast) {
-                details.append("对比度目标 \(percent(target.desired.contrast))，实际 \(percent(actual.contrast))")
+                details.append(L("对比度目标 \(percent(target.desired.contrast))，实际 \(percent(actual.contrast))", "contrast expected \(percent(target.desired.contrast)), actual \(percent(actual.contrast))"))
             }
-            return AppFailure(message: "BetterDisplay 读回结果不一致：" + details.joined(separator: "；"))
+            return AppFailure(message: L("BetterDisplay 读回结果不一致：", "BetterDisplay readings differ: ") + details.joined(separator: L("；", ", ")))
         }
     }
 
@@ -272,7 +272,7 @@ final class PresetApplication {
         guard dependencies.displays(false).contains(where: {
             $0.identity == target.identity && $0.id == target.id && $0.active && $0.canControl
         }) else {
-            context.visualFailures[target.identity] = AppFailure(message: "显示器编号或连接已变化，请重新应用预设。")
+            context.visualFailures[target.identity] = AppFailure(message: L("显示器编号或连接已变化，请重新应用预设。", "Display ID or connection changed. Apply the preset again."))
             return false
         }
         return true
@@ -316,7 +316,7 @@ final class PresetApplication {
                             mismatches.append(VisualMismatch(target: target, actual: actual, fields: fields))
                         }
                     case .failure(let error):
-                        let detail = context.visualFailures[target.identity].map { $0.message + "\n读回失败：" } ?? ""
+                        let detail = context.visualFailures[target.identity].map { $0.message + L("\n读回失败：", "\nCould not read back settings: ") } ?? ""
                         context.visualFailures[target.identity] = AppFailure(message: detail + error.message)
                     }
                     done()
@@ -354,11 +354,11 @@ final class PresetApplication {
                 // The target changed after a topology operation. Restore screens
                 // disconnected by this attempt before returning the error.
                 switch dependencies.setEnabled(true, entry.identity) {
-                case .success: context.disableFailures[entry.identity] = "目标显示器未就绪，已请求重新连接以保留可用屏幕。"
-                case .failure(let error): context.disableFailures[entry.identity] = "目标显示器未就绪，重新连接失败：" + error.message
+                case .success: context.disableFailures[entry.identity] = L("目标显示器未就绪，已请求重新连接以保留可用屏幕。", "The target display is not ready. Requested reconnection to keep a screen available.")
+                case .failure(let error): context.disableFailures[entry.identity] = L("目标显示器未就绪，重新连接失败：", "The target display is not ready. Could not reconnect: ") + error.message
                 }
             } else if displays.contains(where: { $0.identity == entry.identity && $0.active }) {
-                context.disableFailures[entry.identity] = "目标显示器尚未全部连接，已暂缓断开以保留可用屏幕。"
+                context.disableFailures[entry.identity] = L("目标显示器尚未全部连接，已暂缓断开以保留可用屏幕。", "Waiting for all target displays to connect before disconnecting this screen.")
             }
         }
         dependencies.schedule(context.disconnected.isEmpty ? 0 : 0.9) { [weak self] in self?.finish(context) }
@@ -418,15 +418,15 @@ final class PresetApplication {
         preset.displays.compactMap { entry in
             let display = displays.first { $0.identity == entry.identity && $0.active }
             if entry.enabled {
-                guard let display else { return "\(entry.name)：目标显示器未连接" }
-                guard display.canControl else { return "\(entry.name)：无法核实显示器身份" }
+                guard let display else { return L("\(entry.name)：目标显示器未连接", "\(entry.name): Display disconnected") }
+                guard display.canControl else { return L("\(entry.name)：无法核实显示器身份", "\(entry.name): Cannot verify display identity") }
                 if let angle = entry.requestedRotation, display.rotation != angle {
-                    return "\(entry.name)：未恢复保存的旋转角度 \(angle)°"
+                    return L("\(entry.name)：未恢复保存的旋转角度 \(angle)°", "\(entry.name): Could not restore rotation to \(angle)°")
                 }
                 if let mode = entry.requestedMode, display.currentMode?.describesSameMode(as: mode) != true {
-                    return "\(entry.name)：未切换到保存的分辨率 \(mode.label)"
+                    return L("\(entry.name)：未切换到保存的分辨率 \(mode.label)", "\(entry.name): Could not restore \(mode.label)")
                 }
-            } else if display != nil { return "\(entry.name)：显示器没有按预设断开" }
+            } else if display != nil { return L("\(entry.name)：显示器没有按预设断开", "\(entry.name): Display is still connected") }
             return nil
         }
     }
@@ -439,32 +439,32 @@ final class PresetApplication {
             let display = displays.first { $0.identity == entry.identity && $0.active }
             if entry.enabled {
                 guard let display else {
-                    errors.append("\(entry.name)：\(context.enableFailures[entry.identity] ?? "目标显示器未连接")")
+                    errors.append(L("\(entry.name)：\(context.enableFailures[entry.identity] ?? "目标显示器未连接")", "\(entry.name): \(context.enableFailures[entry.identity] ?? "Display disconnected")"))
                     continue
                 }
                 guard display.canControl else {
-                    errors.append("\(entry.name)：无法核实显示器身份，未确认预设完成")
+                    errors.append(L("\(entry.name)：无法核实显示器身份，未确认预设完成", "\(entry.name): Cannot confirm completion because display identity could not be verified"))
                     continue
                 }
                 if let angle = entry.requestedRotation, display.rotation != angle {
-                    let actual = display.rotation.map { "\($0)°" } ?? "无法读取"
+                    let actual = display.rotation.map { "\($0)°" } ?? L("无法读取", "unavailable")
                     let detail = context.rotationFailures[entry.identity].map { "\n\($0)" } ?? ""
-                    errors.append("\(entry.name)：预设旋转 \(angle)°，当前 \(actual)。\(detail)")
+                    errors.append(L("\(entry.name)：预设旋转 \(angle)°，当前 \(actual)。\(detail)", "\(entry.name): Expected rotation \(angle)°, current angle: \(actual).\(detail)"))
                 }
                 if let mode = entry.requestedMode, display.currentMode?.describesSameMode(as: mode) != true {
-                    errors.append("\(entry.name)：\(context.modeFailures[entry.identity] ?? "未切换到保存的分辨率 \(mode.label)")")
+                    errors.append(L("\(entry.name)：\(context.modeFailures[entry.identity] ?? "未切换到保存的分辨率 \(mode.label)")", "\(entry.name): \(context.modeFailures[entry.identity] ?? "Could not restore \(mode.label)")"))
                 }
-                if let failure = context.visualFailures[entry.identity] { errors.append("\(entry.name)：\(failure.message)") }
+                if let failure = context.visualFailures[entry.identity] { errors.append(L("\(entry.name)：\(failure.message)", "\(entry.name): \(failure.message)")) }
                 else if !context.stoppedBeforeVisual && context.completedVisualIDs[entry.identity] != display.id {
-                    let detail = context.verifyVisualSettings ? "尚未确认最终亮度和对比度" : "显示器编号已变化，无法确认亮度和对比度指令已送达当前显示器"
-                    errors.append("\(entry.name)：\(detail)，请重新应用预设")
+                    let detail = context.verifyVisualSettings ? L("尚未确认最终亮度和对比度", "Final brightness and contrast are unconfirmed") : L("显示器编号已变化，无法确认亮度和对比度指令已送达当前显示器", "Display ID changed. Could not confirm delivery of brightness and contrast commands")
+                    errors.append(L("\(entry.name)：\(detail)，请重新应用预设", "\(entry.name): \(detail). Apply the preset again."))
                 }
             } else if display != nil || (context.stoppedBeforeVisual && context.disconnected.contains(entry.identity)) {
-                errors.append("\(entry.name)：\(context.disableFailures[entry.identity] ?? "显示器没有按预设断开")")
+                errors.append(L("\(entry.name)：\(context.disableFailures[entry.identity] ?? "显示器没有按预设断开")", "\(entry.name): \(context.disableFailures[entry.identity] ?? "Display is still connected")"))
             }
         }
         if context.stoppedBeforeVisual {
-            errors.append("目标显示器连接未就绪，已停止调整亮度和对比度，请确认连接后重试。")
+            errors.append(L("目标显示器连接未就绪，已停止调整亮度和对比度，请确认连接后重试。", "Brightness and contrast adjustments stopped. Check the target display connections and try again."))
         } else if !errors.isEmpty {
             let confirmed = context.preset.displays.compactMap { entry -> String? in
                 guard entry.enabled, context.visualFailures[entry.identity] == nil,
@@ -473,8 +473,8 @@ final class PresetApplication {
                 return entry.name
             }
             if !confirmed.isEmpty {
-                let detail = context.verifyVisualSettings ? "亮度和对比度已应用并确认" : "亮度和对比度指令已发送"
-                errors.append("部分完成：\(confirmed.joined(separator: "、"))的\(detail)；其余未完成设置见上方。")
+                let detail = context.verifyVisualSettings ? L("亮度和对比度已应用并确认", "brightness and contrast applied and verified") : L("亮度和对比度指令已发送", "brightness and contrast commands sent")
+                errors.append(L("部分完成：\(confirmed.joined(separator: "、"))的\(detail)；其余未完成设置见上方。", "\(confirmed.joined(separator: ", ")): \(detail). See above for incomplete settings."))
             }
         }
         isRunning = false

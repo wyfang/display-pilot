@@ -41,10 +41,10 @@ private enum InterfaceTests {
         _ = rotation.sendAction(rotation.action, to: rotation.target)
         precondition(changed?.rotation == 270 && changed?.mode == two.rotated(from: 0, to: 90),
                      "switching between portrait angles preserves geometry")
-        rotation.selectItem(withTitle: "跟随当前")
+        rotation.selectItem(withTitle: L("跟随当前", "Keep current"))
         _ = rotation.sendAction(rotation.action, to: rotation.target)
         precondition(changed?.rotation == nil && changed?.mode == two, "follow-current restores current orientation without fixing an angle")
-        popup.selectItem(withTitle: "保持当前")
+        popup.selectItem(withTitle: L("保持当前", "Keep current"))
         _ = popup.sendAction(popup.action, to: popup.target)
         precondition(changed?.mode == nil, "keep-current resolution explicitly clears mode")
         rotation.selectItem(withTitle: "90°")
@@ -53,7 +53,7 @@ private enum InterfaceTests {
         var ambiguousEntry = entry
         ambiguousEntry.mode = three.rotated(from: 0, to: 90)
         let ambiguous = DisplayPresetRowView(display: display, entry: ambiguousEntry)
-        precondition(descendants(ambiguous).compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains("请选择旋转角度") },
+        precondition(descendants(ambiguous).compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains(L("请选择旋转角度", "Choose 90°")) },
                      "unknown portrait angle is explained instead of guessed")
         let ambiguousRotation = descendants(ambiguous).compactMap { $0 as? NSPopUpButton }.first { $0.identifier?.rawValue == "presetRotation" }!
         var resolved: DisplayPresetEntry?
@@ -63,7 +63,7 @@ private enum InterfaceTests {
         precondition(resolved?.rotation == 270 && resolved?.mode == ambiguousEntry.mode,
                      "choosing the unknown portrait angle preserves the existing portrait resolution")
         precondition(descendants(ambiguous).compactMap { $0 as? NSTextField }.contains {
-            $0.stringValue.contains("当前旋转 0°，应用预设时将切换为 270°")
+            $0.stringValue.contains(L("当前旋转 0°，应用预设时将切换为 270°", "from 0° to 270°"))
         }, "editor distinguishes the actual and saved rotation before applying")
         for preference in [nil, true, false] as [Bool?] {
             var blackoutEntry = ambiguousEntry
@@ -138,6 +138,9 @@ private enum InterfaceTests {
         if let screen = window.screen {
             precondition(abs(window.frame.height - min(828, screen.visibleFrame.height)) < 1)
         }
+        if let expected = ProcessInfo.processInfo.environment["EXPECTED_TITLE"] {
+            precondition(window.title == expected, "Unexpected localized title: \(window.title)")
+        }
         let root = window.contentView!
         root.layoutSubtreeIfNeeded()
         let controls = descendants(root)
@@ -148,7 +151,7 @@ private enum InterfaceTests {
         precondition(panelHeight >= 144)
         let firstApp = controls.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Example" }!
         precondition(panel.convert(panel.bounds, to: nil).maxY - firstApp.convert(firstApp.bounds, to: nil).midY < 72)
-        let checks = controls.compactMap { $0 as? NSButton }.filter { ["打开", "退出"].contains($0.title) }.sorted { $0.tag < $1.tag }
+        let checks = controls.compactMap { $0 as? NSButton }.filter { [L("打开", "Open"), L("退出", "Quit")].contains($0.title) }.sorted { $0.tag < $1.tag }
         precondition(checks.map(\.state) == [.on, .off, .off, .off])
         checks[1].performClick(nil)
         checks[2].performClick(nil)
@@ -163,7 +166,7 @@ private enum InterfaceTests {
         precondition(nameField.stringValue == "Unsaved draft", "reopening visible settings preserves draft")
         let before = memory.data(forKey: "displayPresetsV5")
         controller.canSave = { false }
-        let save = descendants(controller.window!.contentView!).compactMap { $0 as? NSButton }.first { $0.title == "保存" }!
+        let save = descendants(controller.window!.contentView!).compactMap { $0 as? NSButton }.first { $0.title == L("保存", "Save") }!
         _ = save.sendAction(save.action, to: save.target)
         precondition(memory.data(forKey: "displayPresetsV5") == before, "save handler enforces operation lock")
         controller.setSavingEnabled(false)

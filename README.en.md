@@ -6,6 +6,7 @@ A macOS menu bar app for switching an entire multi-display setup with one click.
 
 ## Features
 
+- Follow the macOS language preference for English or Simplified Chinese, with English as the fallback
 - Save two named display presets
 - Store connection state, brightness, contrast, resolution, and rotation per display
 - Switch from the menu bar or with `⌘1` and `⌘2`
@@ -18,9 +19,9 @@ A macOS menu bar app for switching an entire multi-display setup with one click.
 
 Download the macOS ZIP from [GitHub Releases](https://github.com/wyfang/display-pilot/releases/latest), unzip it, and drag Display Pilot.app to Applications. The 2.5 package supports Apple Silicon and Intel.
 
-Add apps at the bottom of “编辑预设…” (Edit Presets). Both presets share the list. Select “打开” (Open) or “退出” (Quit) for each preset, or leave both unchecked to do nothing. Actions run after display settings succeed. Quit requests never force an app to close. Removing an app clears its actions in both presets.
+Add apps at the bottom of “Edit Presets…”. Both presets share the list. Select “Open” or “Quit” for each preset, or leave both unchecked to do nothing. Actions run after display settings succeed. Quit requests never force an app to close. Removing an app clears its actions in both presets.
 
-Open “预设切换设置…” (preset switching settings) in the menu bar to choose a delay of 0–60 seconds. Presets run immediately by default. With a five-second delay, selecting a preset or using its menu shortcut starts a visible countdown that you can cancel from the menu.
+Open “Preset Switching…” in the menu bar to choose a delay of 0–60 seconds. Presets run immediately by default. With a five-second delay, selecting a preset or using its menu shortcut starts a visible countdown that you can cancel from the menu.
 
 ### Requirements
 
@@ -48,11 +49,11 @@ Display Pilot turns two common multi-display configurations into single-click me
 
 Switching connects target displays, applies the requested rotation and resolution, and disconnects unwanted displays. If a rotation or resolution is unavailable, other supported settings still run and the app reports the outcome. Once the configuration settles, Display Pilot sends each enabled display one request containing its brightness and software contrast targets.
 
-“智能核验亮度与对比度” (verify brightness and contrast) is on by default under preset switching settings. After sending all requests, Display Pilot waits for BetterDisplay to update and reads each display’s brightness and contrast separately. If a reading differs from the target, Display Pilot waits and checks again. It resends only settings that missed their targets twice, at most once per display. After a correction, it rechecks the displays to catch changes from BetterDisplay’s brightness synchronization. When all checks pass, the menu shows “上次已核验” (last switch verified).
+“Verify brightness and contrast” is on by default under preset switching settings. After sending all requests, Display Pilot waits for BetterDisplay to update and reads each display’s brightness and contrast separately. If a reading differs from the target, Display Pilot waits and checks again. It resends only settings that missed their targets twice, at most once per display. After a correction, it rechecks the displays to catch changes from BetterDisplay’s brightness synchronization. When all checks pass, the menu shows “last verified”.
 
-With verification off, Display Pilot sends one settings request per display. The menu shows “已发送” (sent) after BetterDisplay acknowledges the requests and Display Pilot checks display identity, connections, and requested modes.
+With verification off, Display Pilot sends one settings request per display. The menu shows “sent” after BetterDisplay acknowledges the requests and Display Pilot checks display identity, connections, and requested modes.
 
-“Apply resolution and rotation” is independent of brightness: an explicit selection also applies the saved geometry at 0% brightness. Legacy blackout presets without this option default to changing connection, brightness, and contrast only. “Follow current” does not actively change orientation, and upgrading legacy presets does not add a rotation requirement based on the screen's current angle. Existing explicit settings remain unchanged.
+“Apply resolution and rotation” is independent of brightness: an explicit selection also applies the saved geometry at 0% brightness. Legacy blackout presets without this option default to changing connection, brightness, and contrast only. “Keep current” does not actively change orientation, and upgrading legacy presets does not add a rotation requirement based on the screen's current angle. Existing explicit settings remain unchanged.
 
 Brightness slider edits save whole percentages, so a displayed 0% saves exactly zero. Existing fractional values are preserved, with nonzero values below 1% shown separately. Explicit rotation uses the native macOS interface without BetterDisplay rotation permissions; 90° and 270° are verified separately.
 
