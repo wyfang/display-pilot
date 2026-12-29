@@ -19,9 +19,9 @@ for test in "$ROOT"/Tests/*Tests.swift; do
     "$OUTPUT/NativeDisplayRotation.o" "$ROOT/NativeDisplayRotation.swift" \
     "$ROOT/DisplayCore.swift" "$ROOT/BetterDisplayBridge.swift" \
     "$ROOT/PresetApplication.swift" "$ROOT/DisplayPilot.swift" "$test" -o "$APP/MacOS/DisplayPilot"
-  EXPECTED_TITLE="编辑显示器预设" "$APP/MacOS/DisplayPilot" -AppleLanguages '(zh-Hans)'
+  EXPECTED_TITLE="预设" "$APP/MacOS/DisplayPilot" -AppleLanguages '(zh-Hans)'
   if [[ "$name" == InterfaceTests ]]; then
-    EXPECTED_TITLE="Edit Display Presets" "$APP/MacOS/DisplayPilot" -AppleLanguages '(en-US)'
-    EXPECTED_TITLE="Edit Display Presets" "$APP/MacOS/DisplayPilot" -AppleLanguages '(fr-FR)'
+    EXPECTED_TITLE="Presets" "$APP/MacOS/DisplayPilot" -AppleLanguages '(en-US)'
+    EXPECTED_TITLE="Presets" "$APP/MacOS/DisplayPilot" -AppleLanguages '(fr-FR)'
   fi
 done

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import CoreGraphics
 import ServiceManagement
 import UniformTypeIdentifiers
@@ -80,10 +81,7 @@ final class DisplayPresetRowView: NSBox {
         contrastSlider = NSSlider(value: entry.contrast * 100, minValue: -90, maxValue: 90, target: nil, action: nil)
         super.init(frame: .zero)
 
-        boxType = .custom
-        borderColor = .separatorColor
-        borderWidth = 1
-        cornerRadius = 9
+        boxType = .primary
         contentViewMargins = NSSize(width: 14, height: 12)
         titlePosition = .noTitle
         buildUI(display: display)
@@ -98,7 +96,7 @@ final class DisplayPresetRowView: NSBox {
         enabledButton.action = #selector(enabledChanged)
         enabledButton.font = .systemFont(ofSize: 14, weight: .semibold)
 
-        let status = NSTextField(labelWithString: display.active ? L("当前已开启", "Currently on") : L("当前已关闭", "Currently off"))
+        let status = NSTextField(labelWithString: display.active ? L("已连接", "Connected") : L("未连接", "Disconnected"))
         status.textColor = .secondaryLabelColor
         status.alignment = .right
 
@@ -136,8 +134,8 @@ final class DisplayPresetRowView: NSBox {
 
         let grid = NSGridView(views: [
             [fieldLabel(L("亮度", "Brightness")), brightnessSlider, brightnessValue],
-            [fieldLabel(L("对比度调整", "Contrast")), contrastSlider, contrastValue],
-            [fieldLabel(L("显示模式", "Display mode")), geometryButton, NSView()],
+            [fieldLabel(L("对比度", "Contrast")), contrastSlider, contrastValue],
+            [fieldLabel(L("显示模式", "Display Mode")), geometryButton, NSView()],
             [fieldLabel(L("旋转", "Rotation")), rotationPopup, NSView()],
             [fieldLabel(L("分辨率", "Resolution")), modePopup, NSView()]
         ])
@@ -147,12 +145,10 @@ final class DisplayPresetRowView: NSBox {
         grid.rowSpacing = 10
         grid.columnSpacing = 10
 
-        let hint = NSTextField(wrappingLabelWithString: L("对比度 0% 为默认；负值更柔和，正值更强烈。", "Contrast defaults to 0%. Lower values soften contrast and higher values increase it."))
-        hint.textColor = .tertiaryLabelColor
-        hint.font = .systemFont(ofSize: 11)
+        contrastSlider.toolTip = L("0% 为默认对比度", "0% is the default contrast")
         rotationHint.font = .systemFont(ofSize: 11)
 
-        let stack = NSStackView(views: [header, grid, rotationHint, hint])
+        let stack = NSStackView(views: [header, grid, rotationHint])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -165,8 +161,7 @@ final class DisplayPresetRowView: NSBox {
             stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             header.widthAnchor.constraint(equalTo: stack.widthAnchor),
             grid.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            rotationHint.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            hint.widthAnchor.constraint(equalTo: stack.widthAnchor)
+            rotationHint.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
     }
 
@@ -218,20 +213,17 @@ final class DisplayPresetRowView: NSBox {
         modePopup.isEnabled = entry.enabled && entry.controlsGeometry
         rotationPopup.isEnabled = entry.enabled && entry.controlsGeometry
         rotationPopup.selectItem(at: entry.rotation.flatMap { DisplayRotation.angles.firstIndex(of: $0).map { $0 + 1 } } ?? 0)
-        if !entry.controlsGeometry {
-            rotationHint.stringValue = L("仅调整连接、亮度和对比度；已保存的分辨率与旋转设置仍会保留。", "Only connection, brightness and contrast will change. Saved resolution and rotation are retained.")
-            rotationHint.textColor = .tertiaryLabelColor
-        } else if entry.rotation == nil, let saved = entry.mode, let current = display.currentMode,
+        if entry.enabled && entry.controlsGeometry, entry.rotation == nil, let saved = entry.mode, let current = display.currentMode,
            !saved.hasSameOrientation(as: current) {
             rotationHint.stringValue = L("已保存分辨率与当前屏幕方向不同，请选择旋转角度；竖屏需明确选择 90° 或 270°。", "The saved resolution has a different orientation. Choose 90° or 270° for portrait.")
             rotationHint.textColor = .systemOrange
-        } else if let target = entry.requestedRotation, let current = display.rotation, target != current {
+        } else if entry.enabled, let target = entry.requestedRotation, let current = display.rotation, target != current {
             rotationHint.stringValue = L("当前旋转 \(current)°，应用预设时将切换为 \(target)°。", "Applying this preset will rotate the display from \(current)° to \(target)°.")
             rotationHint.textColor = .systemOrange
         } else {
-            rotationHint.stringValue = L("“跟随当前”保留系统方向；指定角度时由 macOS 旋转显示器。", "“Keep current” preserves the orientation. Choose an angle to rotate the display.")
-            rotationHint.textColor = .tertiaryLabelColor
+            rotationHint.stringValue = ""
         }
+        rotationHint.isHidden = rotationHint.stringValue.isEmpty
     }
 
     private func publishChange() {
@@ -288,24 +280,112 @@ final class DisplayPresetRowView: NSBox {
     }
 }
 
-final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
+struct PresetShortcut: Codable, Equatable {
+    let keyCode: UInt32
+    let modifiers: UInt32
+    let key: String
+
+    func matches(_ other: Self) -> Bool { keyCode == other.keyCode && modifiers == other.modifiers }
+
+    var menuModifiers: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if modifiers & UInt32(controlKey) != 0 { flags.insert(.control) }
+        if modifiers & UInt32(optionKey) != 0 { flags.insert(.option) }
+        if modifiers & UInt32(shiftKey) != 0 { flags.insert(.shift) }
+        if modifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
+        return flags
+    }
+
+    var title: String {
+        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { menuModifiers.contains($0.0) }.map(\.1).joined() + key.uppercased()
+    }
+
+    fileprivate init(keyCode: Int, modifiers: UInt32, key: String) {
+        self.keyCode = UInt32(keyCode)
+        self.modifiers = modifiers
+        self.key = key
+    }
+
+    init?(event: NSEvent) {
+        let flags = event.modifierFlags
+        guard !flags.intersection([.control, .option, .command]).isEmpty,
+              !flags.contains(.numericPad),
+              let key = event.characters(byApplyingModifiers: [])?.lowercased(),
+              key.unicodeScalars.count == 1, let scalar = key.unicodeScalars.first,
+              CharacterSet.alphanumerics.union(.punctuationCharacters).union(.symbols).contains(scalar) else { return nil }
+        var modifiers: UInt32 = 0
+        if flags.contains(.control) { modifiers |= UInt32(controlKey) }
+        if flags.contains(.option) { modifiers |= UInt32(optionKey) }
+        if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
+        if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
+        guard modifiers != UInt32(cmdKey) || !["q", "r", ","].contains(key) else { return nil }
+        self.init(keyCode: Int(event.keyCode), modifiers: modifiers, key: key)
+    }
+}
+
+struct PresetShortcuts: Codable, Equatable {
+    let a: PresetShortcut
+    let b: PresetShortcut
+
+    static let defaults = Self(
+        a: PresetShortcut(keyCode: kVK_ANSI_Minus, modifiers: UInt32(controlKey | optionKey | cmdKey), key: "-"),
+        b: PresetShortcut(keyCode: kVK_ANSI_Equal, modifiers: UInt32(controlKey | optionKey | cmdKey), key: "=")
+    )
+}
+
+final class SettingsWindowController: NSWindowController, NSTextFieldDelegate, NSWindowDelegate, NSTabViewDelegate, NSToolbarDelegate {
+    private static let presetsItem = NSToolbarItem.Identifier("presets")
+    private static let generalItem = NSToolbarItem.Identifier("general")
+    struct GeneralSettings: Equatable {
+        var delay = 0
+        var verify = true
+        var hotKeys = true
+        var launchAtLogin = false
+        var shortcuts = PresetShortcuts.defaults
+    }
+
     private let store: PresetStore
     private let displayProvider: () -> [DisplayInfo]
     private let segmented = NSSegmentedControl(labels: [L("预设 A", "Preset A"), L("预设 B", "Preset B")], trackingMode: .selectOne, target: nil, action: nil)
     private let nameField = NSTextField(string: "")
     private let listStack = NSStackView()
+    private let tabs = NSTabView()
+    private let presetsTab = NSTabViewItem()
+    private let generalTab = NSTabViewItem()
+    private let delayField = NSTextField(string: "")
+    private let verifyButton = NSSwitch()
+    private let hotKeysButton = NSSwitch()
+    private let loginButton = NSSwitch()
+    private let approvalButton = NSButton(title: L("在系统设置中允许…", "Allow in System Settings…"), target: nil, action: nil)
+    private let shortcutLabels = [NSTextField(labelWithString: ""), NSTextField(labelWithString: "")]
+    private let shortcutButtons = [NSButton(), NSButton()]
+    private let shortcutReset = NSButton()
+    private var draftShortcuts = PresetShortcuts.defaults
+    private var recordingMonitor: Any?
+    private var presetWindowHeight: CGFloat?
     private var displays: [DisplayInfo] = []
     private var draft = PresetCollection(
         presetA: DisplayPreset(name: L("预设 A", "Preset A"), displays: []),
         presetB: DisplayPreset(name: L("预设 B", "Preset B"), displays: [])
     )
-    var onSave: (() -> Void)?
+    private var originalDraft: PresetCollection?
+    private var originalGeneral = GeneralSettings()
+    var onSave: ((Bool) -> Void)?
+    var loadGeneral: () -> GeneralSettings = { GeneralSettings() }
+    var saveGeneral: (GeneralSettings) -> String? = { _ in nil }
+    var loginRequiresApproval: () -> Bool = { false }
+    var shortcutsUnavailable: () -> Bool = { false }
+    var onShortcutRecording: ((Bool) -> Void)?
+    var openBetterDisplay: (() -> Void)?
+    var onPaneChanged: ((Bool) -> Void)?
+    private let shortcutWarning = NSTextField(labelWithString: L("快捷键不可用", "Shortcuts unavailable"))
     var canSave: () -> Bool = { true }
     private let saveButton = NSButton(title: L("保存", "Save"), target: nil, action: nil)
 
     func setSavingEnabled(_ enabled: Bool) { saveButton.isEnabled = enabled }
 
-    init(store: PresetStore, displayProvider: @escaping () -> [DisplayInfo]) {
+    init(store: PresetStore, startsOnGeneral: Bool = false, displayProvider: @escaping () -> [DisplayInfo]) {
         self.store = store
         self.displayProvider = displayProvider
         let window = NSWindow(
@@ -314,7 +394,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = L("编辑显示器预设", "Edit Display Presets")
+        window.standardWindowButton(.zoomButton)?.isEnabled = false
         window.minSize = NSSize(width: 620, height: 440)
         if let available = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame {
             var frame = window.frame
@@ -323,7 +403,11 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         }
         window.center()
         super.init(window: window)
+        window.delegate = self
         buildUI()
+        buildToolbar()
+        if startsOnGeneral { tabs.selectTabViewItem(generalTab) }
+        updateToolbarSelection()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -336,9 +420,19 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         }
         displays = displayProvider()
         draft = store.load(displays: displays)
+        originalDraft = draft
+        originalGeneral = loadGeneral()
+        delayField.stringValue = String(originalGeneral.delay)
+        verifyButton.state = originalGeneral.verify ? .on : .off
+        hotKeysButton.state = originalGeneral.hotKeys ? .on : .off
+        loginButton.state = originalGeneral.launchAtLogin ? .on : .off
+        draftShortcuts = originalGeneral.shortcuts
+        updateShortcutButtons()
+        showShortcutStatus()
         if segmented.selectedSegment < 0 { segmented.selectedSegment = 0 }
         updateSegmentLabels()
         rebuildRows()
+        if tabs.selectedTabViewItem === presetsTab { resizeForSelectedPane() }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -346,21 +440,27 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
 
     private func buildUI() {
         guard let content = window?.contentView else { return }
+        let presetPage = NSView()
+        presetsTab.label = L("预设", "Presets")
+        presetsTab.view = presetPage
+        generalTab.label = L("通用", "General")
+        generalTab.view = buildGeneralPage()
+        tabs.addTabViewItem(presetsTab)
+        tabs.addTabViewItem(generalTab)
+        tabs.tabViewType = .noTabsNoBorder
+        tabs.selectTabViewItem(presetsTab)
+        tabs.delegate = self
 
         segmented.selectedSegment = 0
         segmented.target = self
         segmented.action = #selector(segmentChanged)
 
         let nameLabel = NSTextField(labelWithString: L("名称", "Name"))
-        nameField.placeholderString = L("输入预设名称", "Enter a preset name")
         nameField.delegate = self
         let header = NSStackView(views: [segmented, nameLabel, nameField])
         header.orientation = .horizontal
         header.alignment = .centerY
         header.spacing = 10
-
-        let description = NSTextField(wrappingLabelWithString: L("在菜单栏用 ⌘1 / ⌘2 切换预设。显示器设置成功后执行应用操作。", "Use ⌘1 / ⌘2 in the menu bar. App actions run after display settings succeed."))
-        description.textColor = .secondaryLabelColor
 
         listStack.orientation = .vertical
         listStack.alignment = .leading
@@ -388,36 +488,300 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         save.action = #selector(savePressed)
         save.keyEquivalent = "\r"
         let cancel = NSButton(title: L("取消", "Cancel"), target: self, action: #selector(cancelPressed))
+        cancel.keyEquivalent = "\u{1b}"
         let buttons = NSStackView(views: [cancel, save])
         buttons.orientation = .horizontal
         buttons.spacing = 8
 
-        for view in [header, description, scroll, buttons] {
+        for view in [header, scroll] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            presetPage.addSubview(view)
+        }
+        let footerDivider = NSBox()
+        footerDivider.boxType = .separator
+        for view in [tabs, footerDivider, buttons] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-            header.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
-            header.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
-            segmented.widthAnchor.constraint(equalToConstant: 250),
+            tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            tabs.topAnchor.constraint(equalTo: content.topAnchor),
+            tabs.bottomAnchor.constraint(equalTo: footerDivider.topAnchor),
+            header.leadingAnchor.constraint(equalTo: presetPage.leadingAnchor, constant: 20),
+            header.trailingAnchor.constraint(equalTo: presetPage.trailingAnchor, constant: -20),
+            header.topAnchor.constraint(equalTo: presetPage.topAnchor, constant: 16),
+            segmented.widthAnchor.constraint(equalToConstant: 234),
             nameField.widthAnchor.constraint(greaterThanOrEqualToConstant: 180),
 
-            description.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-            description.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
-            description.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 14),
-
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            scroll.topAnchor.constraint(equalTo: description.bottomAnchor, constant: 14),
-            scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -14),
+            scroll.leadingAnchor.constraint(equalTo: presetPage.leadingAnchor, constant: 18),
+            scroll.trailingAnchor.constraint(equalTo: presetPage.trailingAnchor, constant: -10),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 12),
+            scroll.bottomAnchor.constraint(equalTo: presetPage.bottomAnchor, constant: -8),
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
 
-            buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
-            buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18)
+            footerDivider.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            footerDivider.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            footerDivider.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -12),
+            buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
         ])
+    }
+
+    private func buildToolbar() {
+        let toolbar = NSToolbar(identifier: "DisplayPilotSettings")
+        toolbar.delegate = self
+        toolbar.allowsUserCustomization = false
+        toolbar.displayMode = .iconAndLabel
+        window?.toolbarStyle = .preference
+        window?.toolbar = toolbar
+    }
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [Self.presetsItem, Self.generalItem]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        let isGeneral = identifier == Self.generalItem
+        let item = NSToolbarItem(itemIdentifier: identifier)
+        item.label = isGeneral ? generalTab.label : presetsTab.label
+        item.image = NSImage(systemSymbolName: isGeneral ? "gearshape" : "display.2", accessibilityDescription: item.label)
+        item.target = self
+        item.action = #selector(selectPane(_:))
+        return item
+    }
+
+    @objc private func selectPane(_ sender: NSToolbarItem) {
+        window?.makeFirstResponder(nil)
+        tabs.selectTabViewItem(sender.itemIdentifier == Self.generalItem ? generalTab : presetsTab)
+    }
+
+    private func updateToolbarSelection() {
+        let isGeneral = tabs.selectedTabViewItem === generalTab
+        window?.title = isGeneral ? generalTab.label : presetsTab.label
+        window?.toolbar?.selectedItemIdentifier = isGeneral ? Self.generalItem : Self.presetsItem
+    }
+
+    private func buildGeneralPage() -> NSView {
+        let page = NSScrollView()
+        page.drawsBackground = false
+        page.hasVerticalScroller = true
+        page.scrollerStyle = .overlay
+        let document = PresetDocument()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        page.documentView = document
+        let delayLabel = L("切换延时", "Switch delay")
+        delayField.identifier = NSUserInterfaceItemIdentifier("switchDelay")
+        delayField.setAccessibilityLabel(L("切换延时（秒）", "Switch delay in seconds"))
+        delayField.toolTip = L("填写 0–60 秒", "Enter 0–60 seconds")
+        delayField.alignment = .right
+        delayField.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        delayField.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        let delay = NSStackView(views: [delayField, NSTextField(labelWithString: L("秒", "seconds"))])
+        delay.alignment = .centerY
+        delay.spacing = 6
+
+        let loginLabel = L("登录时启动", "Launch at login")
+        loginButton.setAccessibilityLabel(loginLabel)
+        approvalButton.target = self
+        approvalButton.action = #selector(openLoginSettings)
+        approvalButton.isHidden = true
+        let login = NSStackView(views: [approvalButton, loginButton])
+        login.alignment = .centerY
+        let verifyLabel = L("核验亮度与对比度", "Verify brightness and contrast")
+        verifyButton.setAccessibilityLabel(verifyLabel)
+        let switching = settingsGroup([
+            (NSTextField(labelWithString: loginLabel), login),
+            (NSTextField(labelWithString: delayLabel), delay),
+            (NSTextField(labelWithString: verifyLabel), verifyButton)
+        ])
+
+        let hotKeysLabel = L("全局快捷键", "Global shortcuts")
+        hotKeysButton.setAccessibilityLabel(hotKeysLabel)
+        hotKeysButton.target = self
+        hotKeysButton.action = #selector(shortcutsToggled)
+        for (index, button) in shortcutButtons.enumerated() {
+            button.bezelStyle = .rounded
+            button.tag = index
+            button.target = self
+            button.action = #selector(recordShortcut(_:))
+            button.widthAnchor.constraint(greaterThanOrEqualToConstant: 128).isActive = true
+        }
+        shortcutReset.title = L("恢复默认", "Restore Defaults")
+        shortcutReset.bezelStyle = .rounded
+        shortcutReset.target = self
+        shortcutReset.action = #selector(resetShortcuts)
+        for label in shortcutLabels {
+            label.lineBreakMode = .byTruncatingTail
+            label.textColor = .secondaryLabelColor
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let shortcuts = settingsGroup([
+            (NSTextField(labelWithString: hotKeysLabel), hotKeysButton),
+            (shortcutLabels[0], shortcutButtons[0]),
+            (shortcutLabels[1], shortcutButtons[1]),
+            (NSView(), shortcutReset)
+        ])
+        shortcutWarning.textColor = .systemOrange
+        let betterDisplay = NSButton(title: L("打开 BetterDisplay", "Open BetterDisplay"), target: self,
+                                     action: #selector(openBetterDisplayPressed))
+
+        let stack = NSStackView(views: [switching, shortcuts, shortcutWarning, betterDisplay])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        NSLayoutConstraint.activate([
+            document.leadingAnchor.constraint(equalTo: page.contentView.leadingAnchor),
+            document.topAnchor.constraint(equalTo: page.contentView.topAnchor),
+            document.widthAnchor.constraint(equalTo: page.contentView.widthAnchor),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
+            switching.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            shortcuts.widthAnchor.constraint(equalTo: stack.widthAnchor)
+        ])
+        return page
+    }
+
+    private func settingsGroup(_ rows: [(NSView, NSView)]) -> NSBox {
+        let box = NSBox()
+        box.titlePosition = .noTitle
+        box.contentViewMargins = NSSize(width: 14, height: 10)
+        let content = NSStackView()
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 6
+        for (index, row) in rows.enumerated() {
+            if index > 0 {
+                let divider = NSBox()
+                divider.boxType = .separator
+                content.addArrangedSubview(divider)
+                divider.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+            }
+            let line = NSStackView(views: [row.0, NSView(), row.1])
+            line.alignment = .centerY
+            line.spacing = 8
+            content.addArrangedSubview(line)
+            line.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+            line.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+        }
+        box.contentView = content
+        return box
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        approvalButton.isHidden = !loginRequiresApproval()
+    }
+
+    func windowDidResignKey(_ notification: Notification) { stopRecording() }
+    func windowWillClose(_ notification: Notification) { stopRecording() }
+
+    func tabView(_ tabView: NSTabView, willSelect tabViewItem: NSTabViewItem?) {
+        stopRecording()
+    }
+
+    func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        updateToolbarSelection()
+        resizeForSelectedPane()
+        onPaneChanged?(tabViewItem === generalTab)
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        if tabs.selectedTabViewItem === presetsTab { presetWindowHeight = window?.frame.height }
+    }
+
+    private func resizeForSelectedPane() {
+        guard let window else { return }
+        window.contentView?.layoutSubtreeIfNeeded()
+        var frame = window.frame
+        let available = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        let presetHeight = presetWindowHeight ?? min(828, max(440, listStack.fittingSize.height + 224))
+        let desired = tabs.selectedTabViewItem === generalTab ? CGFloat(490) : presetHeight
+        let height = min(desired, available?.height ?? desired)
+        frame.origin.y = max(frame.maxY - height, available?.minY ?? frame.maxY - height)
+        frame.size.height = height
+        window.setFrame(frame, display: true)
+    }
+
+    @objc private func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
+    @objc private func openBetterDisplayPressed() { openBetterDisplay?() }
+
+    private func updateShortcutButtons() {
+        for (button, shortcut) in zip(shortcutButtons, [draftShortcuts.a, draftShortcuts.b]) {
+            button.title = shortcut.title
+            button.isEnabled = hotKeysButton.state == .on
+        }
+        shortcutReset.isEnabled = hotKeysButton.state == .on && draftShortcuts != .defaults
+    }
+
+    private func showShortcutStatus(_ message: String? = nil) {
+        let status = message ?? (hotKeysButton.state == .on && draftShortcuts == originalGeneral.shortcuts && shortcutsUnavailable()
+            ? L("快捷键不可用", "Shortcuts unavailable") : "")
+        shortcutWarning.stringValue = status
+        shortcutWarning.isHidden = status.isEmpty
+    }
+
+    @objc private func shortcutsToggled() {
+        stopRecording()
+        updateShortcutButtons()
+        showShortcutStatus()
+    }
+
+    @objc private func resetShortcuts() {
+        stopRecording()
+        draftShortcuts = .defaults
+        updateShortcutButtons()
+        showShortcutStatus()
+    }
+
+    @objc private func recordShortcut(_ sender: NSButton) {
+        stopRecording()
+        let index = sender.tag
+        sender.title = L("按下快捷键…", "Press Shortcut…")
+        onShortcutRecording?(true)
+        recordingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window = self.window, (event.window ?? NSApp.keyWindow) === window else { return event }
+            if event.keyCode == UInt16(kVK_Escape) {
+                self.stopRecording()
+            } else if event.keyCode == UInt16(kVK_Tab), event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+                self.stopRecording()
+                return event
+            } else if let shortcut = PresetShortcut(event: event) {
+                self.draftShortcuts = index == 0 ? .init(a: shortcut, b: self.draftShortcuts.b)
+                                                 : .init(a: self.draftShortcuts.a, b: shortcut)
+                self.stopRecording()
+            } else {
+                self.showShortcutStatus(L("使用 ⌃、⌥ 或 ⌘ 加字符键", "Use Control, Option, or Command with a character key."))
+            }
+            return nil
+        }
+        if recordingMonitor == nil {
+            onShortcutRecording?(false)
+            updateShortcutButtons()
+        }
+    }
+
+    private func stopRecording() {
+        guard let recordingMonitor else { return }
+        NSEvent.removeMonitor(recordingMonitor)
+        self.recordingMonitor = nil
+        onShortcutRecording?(false)
+        updateShortcutButtons()
+        showShortcutStatus()
     }
 
     private func rebuildRows() {
@@ -430,7 +794,7 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         nameField.stringValue = preset.name
         defer { appendAppControls() }
         if displays.isEmpty && preset.displays.isEmpty {
-            let empty = NSTextField(wrappingLabelWithString: L("未检测到显示器。连接显示器后重新打开此窗口。", "No displays detected. Connect a display and reopen this window."))
+            let empty = NSTextField(labelWithString: L("无显示器", "No displays"))
             empty.textColor = .secondaryLabelColor
             listStack.addArrangedSubview(empty)
             empty.widthAnchor.constraint(equalTo: listStack.widthAnchor).isActive = true
@@ -505,11 +869,12 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         }
         let title = NSTextField(labelWithString: L("应用操作", "App Actions"))
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-        let hint = NSTextField(labelWithString: apps.isEmpty ? L("添加应用后可分别设置两个预设", "Add apps below") : L("不勾选则保持现状", "Blank = no action"))
-        hint.textColor = .secondaryLabelColor
-        hint.font = .systemFont(ofSize: 11)
-        hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let add = symbol("plus.circle", L("添加应用", "Add App"), #selector(addApplication))
+        guard !apps.isEmpty else {
+            row([title, NSView(), add], in: body)
+            box.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            return
+        }
         for label in columnNames {
             label.removeFromSuperview()
             label.alignment = .center
@@ -517,28 +882,14 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
             label.font = .systemFont(ofSize: 12, weight: .medium)
             if label.constraints.isEmpty { label.widthAnchor.constraint(equalToConstant: 134).isActive = true }
         }
-        row([title, hint, NSView()] + columnNames + [add], in: body)
+        row([title, NSView()] + columnNames + [add], in: body)
         let divider = NSBox()
         divider.boxType = .separator
         body.addArrangedSubview(divider)
         divider.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
         let rowHeight: CGFloat = 36
         let capacity = 4
-        let listHeight = CGFloat(capacity) * rowHeight
-        guard !apps.isEmpty else {
-            let placeholder = NSView()
-            let choose = NSButton(title: L("添加应用…", "Add App…"), target: self, action: #selector(addApplication))
-            choose.translatesAutoresizingMaskIntoConstraints = false
-            placeholder.addSubview(choose)
-            body.addArrangedSubview(placeholder)
-            NSLayoutConstraint.activate([
-                placeholder.heightAnchor.constraint(equalToConstant: listHeight),
-                placeholder.widthAnchor.constraint(equalTo: body.widthAnchor),
-                choose.centerXAnchor.constraint(equalTo: placeholder.centerXAnchor),
-                choose.centerYAnchor.constraint(equalTo: placeholder.centerYAnchor)
-            ])
-            return
-        }
+        let listHeight = CGFloat(min(apps.count, capacity)) * rowHeight
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = apps.count > capacity
@@ -664,33 +1015,118 @@ final class PresetWindowController: NSWindowController, NSTextFieldDelegate {
         let nameB = draft.presetB.name.trimmingCharacters(in: .whitespacesAndNewlines)
         columnNames[0].stringValue = nameA.isEmpty ? L("预设 A", "Preset A") : nameA
         columnNames[1].stringValue = nameB.isEmpty ? L("预设 B", "Preset B") : nameB
-        segmented.setLabel(nameA.isEmpty ? L("预设 A", "Preset A") : nameA, forSegment: 0)
-        segmented.setLabel(nameB.isEmpty ? L("预设 B", "Preset B") : nameB, forSegment: 1)
+        for index in columnNames.indices {
+            segmented.setLabel(columnNames[index].stringValue, forSegment: index)
+            shortcutLabels[index].stringValue = columnNames[index].stringValue
+            shortcutButtons[index].setAccessibilityLabel(L("\(columnNames[index].stringValue) 快捷键", "\(columnNames[index].stringValue) Shortcut"))
+        }
     }
 
     @objc private func savePressed() {
         guard canSave() else { return }
+        stopRecording()
         window?.makeFirstResponder(nil)
         draft.presetA.name = draft.presetA.name.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.presetB.name = draft.presetB.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if draft.presetA.name.isEmpty { draft.presetA.name = L("预设 A", "Preset A") }
         if draft.presetB.name.isEmpty { draft.presetB.name = L("预设 B", "Preset B") }
-        guard draft.presetA.displays.contains(where: \.enabled),
-              draft.presetB.displays.contains(where: \.enabled) else {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = L("每个预设至少要开启一块显示器", "Each preset needs at least one active display")
-            alert.informativeText = L("这样可以避免应用预设后出现黑屏。", "This keeps a screen available when you switch presets.")
-            alert.addButton(withTitle: L("好", "OK"))
-            alert.runModal()
+        let presetsChanged = draft != originalDraft
+        if presetsChanged && (!draft.presetA.displays.contains(where: \.enabled) || !draft.presetB.displays.contains(where: \.enabled)) {
+            tabs.selectTabViewItem(presetsTab)
+            showWarning(L("每个预设至少开启一台显示器", "Enable at least one display in each preset."))
             return
         }
-        store.save(draft)
+        guard let delay = Int(delayField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+              (0...60).contains(delay) else {
+            tabs.selectTabViewItem(generalTab)
+            showWarning(L("延时须为 0–60 秒的整数", "Enter a whole number from 0 to 60."))
+            return
+        }
+        let general = GeneralSettings(delay: delay, verify: verifyButton.state == .on,
+                                      hotKeys: hotKeysButton.state == .on, launchAtLogin: loginButton.state == .on,
+                                      shortcuts: draftShortcuts)
+        if general.hotKeys && general.shortcuts.a.matches(general.shortcuts.b) {
+            tabs.selectTabViewItem(generalTab)
+            showShortcutStatus(L("两个预设须使用不同的快捷键", "Use a different shortcut for each preset."))
+            return
+        }
+        if general != originalGeneral || tabs.selectedTabViewItem === generalTab {
+            if let error = saveGeneral(general) {
+                tabs.selectTabViewItem(generalTab)
+                showWarning(error)
+                return
+            }
+        }
+        if presetsChanged { store.save(draft) }
         window?.close()
-        onSave?()
+        onSave?(presetsChanged)
+    }
+
+    private func showWarning(_ message: String) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.addButton(withTitle: L("好", "OK"))
+        alert.beginSheetModal(for: window)
     }
 
     @objc private func cancelPressed() { window?.close() }
+}
+
+private final class PresetHotKeys {
+    let shortcuts: PresetShortcuts
+    private static let signature: OSType = 0x44504C54 // DPLT
+    private var handler: EventHandlerRef?
+    private var registrations: [EventHotKeyRef] = []
+    private var pressed: Set<UInt32> = []
+    private let apply: (String) -> Void
+
+    init?(shortcuts: PresetShortcuts, apply: @escaping (String) -> Void) {
+        self.shortcuts = shortcuts
+        self.apply = apply
+        let target = GetApplicationEventTarget()
+        let events = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
+        let status = InstallEventHandler(target, { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            let hotKeys = Unmanaged<PresetHotKeys>.fromOpaque(context).takeUnretainedValue()
+            return hotKeys.handle(event)
+        }, events.count, events, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        guard status == noErr else { return nil }
+
+        for (id, shortcut) in [(1, shortcuts.a), (2, shortcuts.b)] {
+            let hotKeyID = EventHotKeyID(signature: Self.signature, id: UInt32(id))
+            var registration: EventHotKeyRef?
+            let status = RegisterEventHotKey(shortcut.keyCode, shortcut.modifiers, hotKeyID, target,
+                                             UInt32(kEventHotKeyExclusive), &registration)
+            guard status == noErr, let registration else { return nil }
+            registrations.append(registration)
+        }
+    }
+
+    deinit {
+        for registration in registrations { UnregisterEventHotKey(registration) }
+        if let handler { RemoveEventHandler(handler) }
+    }
+
+    private func handle(_ event: EventRef) -> OSStatus {
+        var id = EventHotKeyID()
+        let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                       EventParamType(typeEventHotKeyID), nil,
+                                       MemoryLayout<EventHotKeyID>.size, nil, &id)
+        guard status == noErr, id.signature == Self.signature, id.id == 1 || id.id == 2 else {
+            return OSStatus(eventNotHandledErr)
+        }
+        if GetEventKind(event) == UInt32(kEventHotKeyReleased) {
+            pressed.remove(id.id)
+        } else if pressed.insert(id.id).inserted {
+            let slot = id.id == 1 ? "A" : "B"
+            DispatchQueue.main.async { [weak self] in self?.apply(slot) }
+        }
+        return noErr
+    }
 }
 
 private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -701,9 +1137,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         self.displayController.resolveDisplay(identity: identity)
     })
     private var statusItem: NSStatusItem!
-    private var presetWindow: PresetWindowController!
+    private var settingsWindow: SettingsWindowController!
     private var applyingPreset = false
     private let startDelay = PresetStartDelay()
+    private var presetHotKeys: PresetHotKeys?
+    private let hotKeysPreference = "enablePresetHotKeys"
+    private let shortcutsPreference = "presetHotKeys"
+    private lazy var savedShortcuts = UserDefaults.standard.data(forKey: shortcutsPreference)
+        .flatMap { try? JSONDecoder().decode(PresetShortcuts.self, from: $0) } ?? .defaults
+    private var hotKeysEnabled: Bool { UserDefaults.standard.bool(forKey: hotKeysPreference) }
     private var pendingPresetName: String?
     private weak var cancelCountdownItem: NSMenuItem?
     private var lastPreset: (slot: String, verified: Bool)?
@@ -731,15 +1173,32 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     ))
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: ["presetA": 0.35, "presetB": 0.80, "verifyPresetVisualSettings": true])
-        presetWindow = PresetWindowController(store: presetStore) { [weak self] in
+        UserDefaults.standard.register(defaults: ["presetA": 0.35, "presetB": 0.80,
+                                                  "verifyPresetVisualSettings": true, hotKeysPreference: true])
+        settingsWindow = SettingsWindowController(store: presetStore,
+                                                  startsOnGeneral: UserDefaults.standard.bool(forKey: "settingsGeneralPane")) { [weak self] in
             self?.displayController.displays() ?? []
         }
-        presetWindow.onSave = { [weak self] in
-            self?.lastPreset = nil
+        settingsWindow.onPaneChanged = { UserDefaults.standard.set($0, forKey: "settingsGeneralPane") }
+        settingsWindow.loadGeneral = { [unowned self] in
+            let login = SMAppService.mainApp.status
+            return .init(delay: self.startDelay.seconds, verify: self.verifyVisualSettings,
+                         hotKeys: self.hotKeysEnabled, launchAtLogin: login == .enabled || login == .requiresApproval,
+                         shortcuts: self.savedShortcuts)
+        }
+        settingsWindow.saveGeneral = { [weak self] settings in self?.saveGeneralSettings(settings) }
+        settingsWindow.loginRequiresApproval = { SMAppService.mainApp.status == .requiresApproval }
+        settingsWindow.shortcutsUnavailable = { [unowned self] in self.hotKeysEnabled && self.presetHotKeys == nil }
+        settingsWindow.onShortcutRecording = { [weak self] recording in
+            guard let self else { return }
+            self.configureHotKeys(recording || !self.hotKeysEnabled ? nil : self.savedShortcuts)
+        }
+        settingsWindow.openBetterDisplay = { [weak self] in self?.openBetterDisplay() }
+        settingsWindow.onSave = { [weak self] presetsChanged in
+            if presetsChanged { self?.lastPreset = nil }
             self?.rebuildMenu()
         }
-        presetWindow.canSave = { [weak self] in self?.presetBusy == false }
+        settingsWindow.canSave = { [weak self] in self?.presetBusy == false }
         startDelay.onChange = { [weak self] in self?.updateCountdownIndicator() }
         displayChangeObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -753,7 +1212,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "Display Pilot")
+        configureHotKeys(hotKeysEnabled ? savedShortcuts : nil)
         rebuildMenu()
+    }
+
+    private func configureHotKeys(_ shortcuts: PresetShortcuts?) {
+        guard presetHotKeys?.shortcuts != shortcuts else { return }
+        presetHotKeys = nil
+        if let shortcuts {
+            presetHotKeys = PresetHotKeys(shortcuts: shortcuts) { [weak self] slot in
+                guard NSApp.modalWindow == nil, self?.settingsWindow.window?.attachedSheet == nil else { return }
+                self?.applyPreset(slot: slot)
+            }
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) { rebuildMenu(menu) }
@@ -763,28 +1234,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         menu.removeAllItems()
         menu.autoenablesItems = false
         menu.delegate = self
-        let title = NSMenuItem(title: L("显示器连接", "Display Connections"), action: nil, keyEquivalent: "")
-        title.isEnabled = false
-        menu.addItem(title)
-
         let displays = displayController.displays(includeModes: false)
-        if displays.isEmpty {
-            let empty = NSMenuItem(title: L("未检测到显示器", "No Displays Detected"), action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            for display in displays {
-                let state = display.active ? L("已连接", "Connected") : (display.canControl ? L("已断开", "Disconnected") : L("离线 · 请重新连接", "Offline · Reconnect"))
-                let item = NSMenuItem(title: "\(display.name) · \(state)", action: #selector(toggleDisplay(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = display.identity
-                item.state = display.active ? .on : .off
-                item.isEnabled = !presetBusy && display.canControl
-                menu.addItem(item)
-            }
-        }
-
-        menu.addItem(.separator())
         let presets = presetStore.load(displays: displays)
         if let lastPreset {
             let preset = lastPreset.slot == "B" ? presets.presetB : presets.presetA
@@ -793,16 +1243,18 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 self.lastPreset = nil
             }
         }
-        let a = actionItem(presets.presetA.name, #selector(applyPresetA), key: "1")
-        let b = actionItem(presets.presetB.name, #selector(applyPresetB), key: "2")
+        let a = actionItem(presets.presetA.name, #selector(applyPresetA))
+        let b = actionItem(presets.presetB.name, #selector(applyPresetB))
+        if let shortcuts = presetHotKeys?.shortcuts {
+            for (item, shortcut) in [(a, shortcuts.a), (b, shortcuts.b)] {
+                item.keyEquivalent = shortcut.key
+                item.keyEquivalentModifierMask = shortcut.menuModifiers
+            }
+        }
         if let lastPreset {
             let item = lastPreset.slot == "A" ? a : b
-            if lastPreset.verified {
-                item.state = .on
-                item.title += L("（上次已核验）", " (last verified)")
-            } else {
-                item.title += L("（已发送）", " (sent)")
-            }
+            item.state = lastPreset.verified ? .on : .mixed
+            item.toolTip = lastPreset.verified ? L("上次切换已核验", "Last switch verified") : L("上次切换已发送", "Last switch sent")
         }
         a.isEnabled = !presetBusy
         b.isEnabled = !presetBusy
@@ -814,24 +1266,39 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             cancelCountdownItem = cancel
             updateCountdownIndicator()
         } else if applyingPreset {
-            let progress = NSMenuItem(title: L("正在应用预设…", "Applying preset…"), action: nil, keyEquivalent: "")
+            let progress = NSMenuItem(title: L("正在切换…", "Switching…"), action: nil, keyEquivalent: "")
             progress.isEnabled = false
             menu.addItem(progress)
         }
-        let edit = actionItem(L("编辑预设…", "Edit Presets…"), #selector(openPresetSettings))
-        edit.isEnabled = !presetBusy
-        menu.addItem(edit)
-        let options = actionItem(L("预设切换设置…", "Preset Switching…"), #selector(openSwitchOptions))
-        options.isEnabled = !presetBusy
-        menu.addItem(options)
-
         menu.addItem(.separator())
-        menu.addItem(actionItem(L("刷新显示器", "Refresh Displays"), #selector(refresh), key: "r"))
-        menu.addItem(actionItem(L("打开 BetterDisplay", "Open BetterDisplay"), #selector(openBetterDisplay)))
-        menu.addItem(launchAtLoginMenuItem())
+        let displaysItem = NSMenuItem(title: L("显示器", "Displays"), action: nil, keyEquivalent: "")
+        displaysItem.submenu = displayMenu(displays)
+        menu.addItem(displaysItem)
         menu.addItem(.separator())
+        menu.addItem(actionItem(L("设置…", "Settings…"), #selector(openSettings), key: ","))
         menu.addItem(actionItem(L("退出 Display Pilot", "Quit Display Pilot"), #selector(quit), key: "q"))
         if statusItem.menu !== menu { statusItem.menu = menu }
+    }
+
+    private func displayMenu(_ displays: [DisplayInfo]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if displays.isEmpty {
+            let empty = NSMenuItem(title: L("无显示器", "No displays"), action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        }
+        for display in displays {
+            let suffix = !display.active && !display.canControl ? L(" · 离线", " · Offline") : ""
+            let item = actionItem(display.name + suffix, #selector(toggleDisplay(_:)))
+            item.representedObject = display.identity
+            item.state = display.active ? .on : .off
+            item.isEnabled = !presetBusy && display.canControl
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(actionItem(L("刷新", "Refresh"), #selector(refresh), key: "r"))
+        return menu
     }
 
     private func actionItem(_ title: String, _ action: Selector, key: String = "") -> NSMenuItem {
@@ -864,7 +1331,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             showError(L("\(preset.name) 没有设置要开启的显示器，请先编辑预设。", "Edit “\(preset.name)” to enable at least one display."))
             return
         }
-        presetWindow.setSavingEnabled(false)
+        settingsWindow.setSavingEnabled(false)
         pendingPresetName = preset.name
         startDelay.start { [weak self] in self?.performPreset(preset, slot: slot) }
         if startDelay.isPending { rebuildMenu() }
@@ -878,7 +1345,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         button?.title = seconds > 0 ? "\(seconds)s" : ""
         if seconds > 0, let name = pendingPresetName {
             button?.toolTip = L("\(seconds) 秒后应用「\(name)」", "Applying “\(name)” in \(seconds)s")
-            cancelCountdownItem?.title = L("取消切换「\(name)」（剩余 \(seconds) 秒）", "Cancel switch to “\(name)” (\(seconds)s left)")
+            cancelCountdownItem?.title = L("取消切换（\(seconds) 秒）", "Cancel Switch (\(seconds)s)")
         } else {
             button?.toolTip = nil
         }
@@ -888,7 +1355,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         guard startDelay.isPending else { return }
         startDelay.cancel()
         pendingPresetName = nil
-        presetWindow.setSavingEnabled(true)
+        settingsWindow.setSavingEnabled(true)
         rebuildMenu()
     }
 
@@ -912,7 +1379,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                     }
                 }
                 self.applyingPreset = false
-                self.presetWindow.setSavingEnabled(true)
+                self.settingsWindow.setSavingEnabled(true)
                 if errors.isEmpty { self.lastPreset = (slot, verify) }
                 self.rebuildMenu()
                 if !errors.isEmpty { self.showError(errors.joined(separator: "\n")) }
@@ -920,83 +1387,49 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    private func launchAtLoginMenuItem() -> NSMenuItem {
-        let service = SMAppService.mainApp
-        let title: String
-        switch service.status {
-        case .requiresApproval:
-            title = L("开机自启动（需在系统设置中允许）", "Launch at Login (Allow in System Settings)")
-        default:
-            title = L("开机自启动", "Launch at Login")
+    private func saveGeneralSettings(_ settings: SettingsWindowController.GeneralSettings) -> String? {
+        let previouslyRegistered = presetHotKeys?.shortcuts
+        if settings.hotKeys {
+            configureHotKeys(settings.shortcuts)
+            if presetHotKeys == nil && (!hotKeysEnabled || settings.shortcuts != savedShortcuts) {
+                configureHotKeys(previouslyRegistered)
+                return L("快捷键无法注册，请换一组试试。", "Could not register the shortcuts. Try a different combination.")
+            }
         }
-        let item = actionItem(title, #selector(toggleLaunchAtLogin))
-        item.state = service.status == .enabled ? .on : (service.status == .requiresApproval ? .mixed : .off)
-        return item
-    }
 
-    @objc private func toggleLaunchAtLogin() {
-        let service = SMAppService.mainApp
-        do {
-            switch service.status {
-            case .enabled:
-                try service.unregister()
-            case .requiresApproval:
-                SMAppService.openSystemSettingsLoginItems()
-            case .notRegistered, .notFound:
-                try service.register()
-                if service.status == .requiresApproval {
-                    SMAppService.openSystemSettingsLoginItems()
+        let login = SMAppService.mainApp
+        let registered = login.status == .enabled || login.status == .requiresApproval
+        if settings.launchAtLogin != registered {
+            do {
+                if settings.launchAtLogin {
+                    try login.register()
+                    if login.status == .requiresApproval {
+                        DispatchQueue.main.async { SMAppService.openSystemSettingsLoginItems() }
+                    }
+                } else {
+                    try login.unregister()
                 }
-            @unknown default:
-                try service.register()
+            } catch {
+                configureHotKeys(previouslyRegistered)
+                return L("无法更改登录时启动：\(error.localizedDescription)",
+                         "Could not change launch at login: \(error.localizedDescription)")
             }
-            rebuildMenu()
-        } catch {
-            showError(L("无法修改开机自启动设置：\(error.localizedDescription)", "Could not change the launch at login setting: \(error.localizedDescription)"))
         }
+
+        if !settings.hotKeys { configureHotKeys(nil) }
+        if let data = try? JSONEncoder().encode(settings.shortcuts) {
+            UserDefaults.standard.set(data, forKey: shortcutsPreference)
+        }
+        savedShortcuts = settings.shortcuts
+        UserDefaults.standard.set(settings.hotKeys, forKey: hotKeysPreference)
+        startDelay.seconds = settings.delay
+        verifyVisualSettings = settings.verify
+        return nil
     }
 
-    @objc private func openPresetSettings() {
-        guard !presetBusy else { return }
-        presetWindow.present()
-    }
-    @objc private func openSwitchOptions() {
-        guard !presetBusy else { return }
-        let delay = NSComboBox(frame: .zero)
-        delay.addItems(withObjectValues: ["0", "1", "3", "5", "10", "30", "60"])
-        delay.stringValue = String(startDelay.seconds)
-        delay.setAccessibilityLabel(L("开始前等待的秒数", "Delay in seconds before switching"))
-        delay.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        let row = NSStackView(views: [NSTextField(labelWithString: L("开始前等待", "Delay")), delay,
-                                      NSTextField(labelWithString: L("秒", "seconds"))])
-        row.orientation = .horizontal
-        let verify = NSButton(checkboxWithTitle: L("智能核验亮度与对比度", "Verify brightness and contrast"), target: nil, action: nil)
-        verify.state = verifyVisualSettings ? .on : .off
-        let controls = NSStackView(views: [row, verify])
-        controls.orientation = .vertical
-        controls.alignment = .leading
-        controls.spacing = 10
-        controls.frame = NSRect(x: 0, y: 0, width: 265, height: 62)
-        let alert = NSAlert()
-        alert.messageText = L("预设切换设置", "Preset Switching")
-        alert.informativeText = L("延时可设为 0–60 秒，倒计时期间可取消。智能核验会等待读数稳定，仅对连续两次偏离目标的项目补发一次。关闭后，每块屏幕只发送一次设置。", "Set a delay of 0–60 seconds. You can cancel during the countdown. Verification waits for stable readings and retries once after two consecutive mismatches. With verification off, settings are sent once per display.")
-        alert.accessoryView = controls
-        alert.addButton(withTitle: L("保存", "Save"))
-        alert.addButton(withTitle: L("取消", "Cancel"))
-        alert.window.initialFirstResponder = delay
-        NSApp.activate(ignoringOtherApps: true)
-        while alert.runModal() == .alertFirstButtonReturn {
-            if let seconds = Int(delay.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
-               (0...60).contains(seconds) {
-                startDelay.seconds = seconds
-                verifyVisualSettings = verify.state == .on
-                return
-            }
-            alert.informativeText = L("请输入 0 到 60 之间的整数秒数。", "Enter a whole number of seconds from 0 to 60.")
-        }
-    }
+    @objc private func openSettings() { settingsWindow.present() }
     @objc private func refresh() { rebuildMenu() }
-    @objc private func openBetterDisplay() {
+    private func openBetterDisplay() {
         betterDisplay.openApp { [weak self] result in
             if case .failure(let error) = result { self?.showError(error.message) }
         }

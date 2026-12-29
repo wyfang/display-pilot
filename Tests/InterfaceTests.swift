@@ -131,12 +131,13 @@ private enum InterfaceTests {
         precondition(!PresetApplication.settingsUnchanged(executed: legacy.presetA, saved: configured.presetA))
         store.save(configured)
         precondition(store.load(displays: [display]) == configured)
-        let controller = PresetWindowController(store: store) { [display] }
+        let controller = SettingsWindowController(store: store) { [display] }
         controller.present()
         let window = controller.window!
         precondition(window.frame.width == 620)
         if let screen = window.screen {
-            precondition(abs(window.frame.height - min(828, screen.visibleFrame.height)) < 1)
+            precondition(window.frame.height >= min(440, screen.visibleFrame.height))
+            precondition(window.frame.height <= min(828, screen.visibleFrame.height))
         }
         if let expected = ProcessInfo.processInfo.environment["EXPECTED_TITLE"] {
             precondition(window.title == expected, "Unexpected localized title: \(window.title)")
@@ -148,7 +149,7 @@ private enum InterfaceTests {
         let displayRow = controls.first { $0 is DisplayPresetRowView }!
         precondition(displayRow.convert(displayRow.bounds, to: nil).minY > panel.convert(panel.bounds, to: nil).maxY)
         let panelHeight = panel.frame.height
-        precondition(panelHeight >= 144)
+        precondition(panelHeight >= 36 && panelHeight < 144)
         let firstApp = controls.compactMap { $0 as? NSTextField }.first { $0.stringValue == "Example" }!
         precondition(panel.convert(panel.bounds, to: nil).maxY - firstApp.convert(firstApp.bounds, to: nil).midY < 72)
         let checks = controls.compactMap { $0 as? NSButton }.filter { [L("打开", "Open"), L("退出", "Quit")].contains($0.title) }.sorted { $0.tag < $1.tag }
@@ -182,7 +183,35 @@ private enum InterfaceTests {
         controller.present()
         root.layoutSubtreeIfNeeded()
         let emptyPanel = descendants(root).first { $0.identifier?.rawValue == "applicationActions" }!
-        precondition(abs(emptyPanel.frame.height - panelHeight) < 1)
+        precondition(emptyPanel.frame.height > 0 && emptyPanel.frame.height < panelHeight,
+                     "Expected a compact empty panel, got \(emptyPanel.frame.height) vs \(panelHeight)")
+        let tabs = descendants(root).compactMap { $0 as? NSTabView }.first!
+        precondition(tabs.tabViewItems.map(\.label) == [L("预设", "Presets"), L("通用", "General")])
+        tabs.selectTabViewItem(at: 1)
+        root.layoutSubtreeIfNeeded()
+        precondition(window.toolbar?.selectedItemIdentifier?.rawValue == "general")
+        precondition(window.title == L("通用", "General"))
+        let general = descendants(root)
+        let buttons = general.compactMap { $0 as? NSButton }
+        precondition(buttons.contains { $0.title == "⌃⌥⌘-" } && buttons.contains { $0.title == "⌃⌥⌘=" })
+        let shortcutEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .shift],
+                                             timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                             characters: "K", charactersIgnoringModifiers: "K", isARepeat: false, keyCode: 40)!
+        let custom = PresetShortcut(event: shortcutEvent)!
+        precondition(custom.title == "⌃⇧K" && custom.menuModifiers == [.control, .shift])
+        let combination = PresetShortcuts(a: custom, b: PresetShortcuts.defaults.b)
+        let persisted = try! JSONEncoder().encode(combination)
+        precondition((try! JSONDecoder().decode(PresetShortcuts.self, from: persisted)) == combination)
+        let delay = general.compactMap { $0 as? NSTextField }.first { $0.identifier?.rawValue == "switchDelay" }!
+        precondition(!(delay is NSComboBox))
+        delay.stringValue = "17"
+        let login = general.compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == L("登录时启动", "Launch at login") }!
+        login.state = .on
+        var savedGeneral: SettingsWindowController.GeneralSettings?
+        controller.saveGeneral = { savedGeneral = $0; return nil }
+        _ = save.sendAction(save.action, to: save.target)
+        precondition(savedGeneral?.launchAtLogin == true && savedGeneral?.delay == 17)
+        precondition(store.load(displays: [display]) == legacy, "saving general settings preserves presets")
         controller.window?.close()
         print("Interface: duplicate labels, rotation, independent blackout geometry, draft preservation and save lock passed")
     }

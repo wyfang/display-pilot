@@ -9,7 +9,7 @@ A macOS menu bar app for switching an entire multi-display setup with one click.
 - Follow the macOS language preference for English or Simplified Chinese, with English as the fallback
 - Save two named display presets
 - Store connection state, brightness, contrast, resolution, and rotation per display
-- Switch from the menu bar or with `⌘1` and `⌘2`
+- Switch from the menu bar or use customizable global shortcuts
 - Remember temporarily disconnected displays and restore their configuration when they reconnect
 - Prevent the last active display from being disabled
 - Optional launch at login
@@ -17,11 +17,11 @@ A macOS menu bar app for switching an entire multi-display setup with one click.
 
 ## Usage
 
-Download the macOS ZIP from [GitHub Releases](https://github.com/wyfang/display-pilot/releases/latest), unzip it, and drag Display Pilot.app to Applications. The 2.5 package supports Apple Silicon and Intel.
+Download the macOS ZIP from [GitHub Releases](https://github.com/wyfang/display-pilot/releases/latest), unzip it, and drag Display Pilot.app to Applications. The package supports Apple Silicon and Intel.
 
-Add apps at the bottom of “Edit Presets…”. Both presets share the list. Select “Open” or “Quit” for each preset, or leave both unchecked to do nothing. Actions run after display settings succeed. Quit requests never force an app to close. Removing an app clears its actions in both presets.
+Add apps at the bottom of Settings → Presets. Both presets share the list. Select “Open” or “Quit” for each preset, or leave both unchecked to do nothing. Actions run after display settings succeed. Quit requests never force an app to close. Removing an app clears its actions in both presets.
 
-Open “Preset Switching…” in the menu bar to choose a delay of 0–60 seconds. Presets run immediately by default. With a five-second delay, selecting a preset or using its menu shortcut starts a visible countdown that you can cancel from the menu.
+In Settings → General, enter any whole number from 0 to 60 for the switch delay in seconds. The default is 0 seconds for immediate switching. If a countdown is active, you can cancel it from the menu. The default global shortcuts are `⌃⌥⌘-` and `⌃⌥⌘=`. Click either shortcut to record a new combination.
 
 ### Requirements
 
@@ -49,9 +49,9 @@ Display Pilot turns two common multi-display configurations into single-click me
 
 Switching connects target displays, applies the requested rotation and resolution, and disconnects unwanted displays. If a rotation or resolution is unavailable, other supported settings still run and the app reports the outcome. Once the configuration settles, Display Pilot sends each enabled display one request containing its brightness and software contrast targets.
 
-“Verify brightness and contrast” is on by default under preset switching settings. After sending all requests, Display Pilot waits for BetterDisplay to update and reads each display’s brightness and contrast separately. If a reading differs from the target, Display Pilot waits and checks again. It resends only settings that missed their targets twice, at most once per display. After a correction, it rechecks the displays to catch changes from BetterDisplay’s brightness synchronization. When all checks pass, the menu shows “last verified”.
+“Verify brightness and contrast” is on by default in Settings → General. After sending all requests, Display Pilot waits for BetterDisplay to update and reads each display’s brightness and contrast separately. If a reading differs from the target, Display Pilot waits and checks again. It resends only settings that missed their targets twice, at most once per display. After a correction, it rechecks the displays to catch changes from BetterDisplay’s brightness synchronization. When all checks pass, the menu marks the preset with a checkmark.
 
-With verification off, Display Pilot sends one settings request per display. The menu shows “sent” after BetterDisplay acknowledges the requests and Display Pilot checks display identity, connections, and requested modes.
+With verification off, Display Pilot sends one settings request per display. The menu marks the preset with a dash after BetterDisplay acknowledges the requests and Display Pilot checks display identity, connections, and requested modes.
 
 “Apply resolution and rotation” is independent of brightness: an explicit selection also applies the saved geometry at 0% brightness. Legacy blackout presets without this option default to changing connection, brightness, and contrast only. “Keep current” does not actively change orientation, and upgrading legacy presets does not add a rotation requirement based on the screen's current angle. Existing explicit settings remain unchanged.
 
